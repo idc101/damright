@@ -18,6 +18,7 @@ interface DuplicatesViewProps {
   onToggleRejected?: (id: string) => void;
   onToggleQuickCollection?: (ids?: string[]) => void;
   onExportPhotos?: () => void;
+  onCreateCollage?: () => void;
   onAutoRename?: (path: string, id?: string) => Promise<number>;
   onMovePhotos?: () => void;
   onEditDate?: () => void;
@@ -65,6 +66,7 @@ export const DuplicatesView: React.FC<DuplicatesViewProps> = ({
   onToggleRejected,
   onToggleQuickCollection,
   onExportPhotos,
+  onCreateCollage,
   onAutoRename,
   onMovePhotos,
   onEditDate,
@@ -306,6 +308,7 @@ export const DuplicatesView: React.FC<DuplicatesViewProps> = ({
           onToggleRejected={onToggleRejected || (() => {})}
           onToggleQuickCollection={onToggleQuickCollection}
           onExportPhotos={onExportPhotos}
+          onCreateCollage={onCreateCollage}
           onAutoRename={onAutoRename || (async () => 0)}
           onMovePhotos={onMovePhotos || (() => {})}
           onEditDate={onEditDate || (() => {})}

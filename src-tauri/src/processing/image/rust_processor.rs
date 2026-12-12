@@ -209,7 +209,7 @@ impl RustImageProcessor {
         img
     }
 
-    fn resize_image(&self, img: DynamicImage, width: u32, height: u32, high_quality: bool) -> anyhow::Result<DynamicImage> {
+    pub fn resize_image(&self, img: DynamicImage, width: u32, height: u32, high_quality: bool) -> anyhow::Result<DynamicImage> {
         let has_alpha = img.color().has_alpha();
         let img = if has_alpha {
             DynamicImage::ImageRgba8(img.into_rgba8())

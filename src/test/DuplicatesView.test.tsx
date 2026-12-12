@@ -35,6 +35,7 @@ const mockApi: ApiService = {
   movePhotos: vi.fn(),
   moveFolder: vi.fn(),
   exportPhotos: vi.fn(),
+  exportCollage: vi.fn(),
   addSource: vi.fn(),
   refreshFolder: vi.fn(),
   revealInFinder: vi.fn(),

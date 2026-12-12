@@ -4,6 +4,7 @@ pub mod import;
 pub mod file_ops;
 pub mod audit;
 pub mod export;
+pub mod collage;
 pub mod storage;
 pub mod ranking;
 
@@ -13,6 +14,7 @@ pub use import::*;
 pub use file_ops::*;
 pub use audit::*;
 pub use export::*;
+pub use collage::*;
 pub use storage::*;
 pub use ranking::*;
 

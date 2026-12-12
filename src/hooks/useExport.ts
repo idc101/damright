@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { Progress } from "../types";
 import { useApi } from "../services/ApiProvider";
 import { ExportConfig } from "../components/common/ExportModal";
+import { CollageExportConfig } from "../services/api";
 
 export function useExport() {
   const api = useApi();
@@ -36,9 +37,26 @@ export function useExport() {
     }
   }, [api]);
 
+  const exportCollage = useCallback(async (config: CollageExportConfig) => {
+    setExporting(true);
+    setExportProgress({
+      message: "Rendering collage...",
+      current: 0,
+      total: config.placements.length + 1,
+    });
+    try {
+      const outputPath = await api.exportCollage(config);
+      return outputPath;
+    } finally {
+      setExporting(false);
+      setExportProgress(null);
+    }
+  }, [api]);
+
   return {
     exporting,
     exportProgress,
     exportPhotos,
+    exportCollage,
   };
 }

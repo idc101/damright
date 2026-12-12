@@ -87,6 +87,10 @@ export class TauriApiService implements ApiService {
     return await invoke("export_photos", { config });
   }
 
+  async exportCollage(config: any): Promise<string> {
+    return await invoke("export_collage", { config });
+  }
+
   async addSource(callback: (path: string) => void): Promise<void> {
     const { open } = await import("@tauri-apps/plugin-dialog");
     const selected = await open({

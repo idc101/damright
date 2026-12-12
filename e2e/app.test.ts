@@ -19,6 +19,9 @@ test.describe('Navigation', () => {
                     tags: '',
                     orientation: 1,
                     mime_type: 'image/jpeg',
+                    width: 3000,
+                    height: 2000,
+                    in_quick_collection: true,
                     faces: []
                 },
                 {
@@ -31,6 +34,9 @@ test.describe('Navigation', () => {
                     tags: '',
                     orientation: 1,
                     mime_type: 'image/jpeg',
+                    width: 2000,
+                    height: 3000,
+                    in_quick_collection: true,
                     faces: []
                 }
             ];
@@ -77,6 +83,8 @@ test.describe('Navigation', () => {
         if (cmd === 'delete_source') return null;
         if (cmd === 'plugin:dialog|confirm') return true;
         if (cmd === 'plugin:dialog|message') return null;
+        if (cmd === 'plugin:dialog|save') return '/test/export/collage.jpg';
+        if (cmd === 'export_collage') return args.config?.output_path || '/test/export/collage.jpg';
         if (cmd === 'get_ranking_pair') return {
           photo_a: { id: 'photo1', path: '/test/1.jpg', thumb_path: '/test/thumb1.jpg', exposure: 0, rating: 2, rejected: false, tags: '', orientation: 1, mime_type: 'image/jpeg', faces: [], rank_score: 1500, match_count: 0, suggested_rating: 2 },
           photo_b: { id: 'photo2', path: '/test/2.jpg', thumb_path: '/test/thumb2.jpg', exposure: 0, rating: 2, rejected: false, tags: '', orientation: 1, mime_type: 'image/jpeg', faces: [], rank_score: 1500, match_count: 0, suggested_rating: 2 }
@@ -246,5 +254,24 @@ test.describe('Navigation', () => {
 
     // Verify rater view stays active and ready
     await expect(page.locator('[data-testid="rater-view"]')).toBeVisible();
+  });
+
+  test('should open collage builder from quick collection and export a collage', async ({ page }) => {
+    // Open Quick Collection tab in sidebar
+    await page.locator('button[title="Quick Collection"]').click();
+    const createBtn = page.locator('[data-testid="quick-create-collage-btn"]');
+    await expect(createBtn).toBeVisible();
+    await createBtn.click();
+
+    // Verify collage modal opens with both mixed-orientation photos on the canvas
+    const modal = page.locator('[data-testid="collage-modal"]');
+    await expect(modal).toBeVisible();
+    await expect(page.locator('[data-testid="collage-tile"]')).toHaveCount(2);
+
+    // Export collage (auto-triggers mocked Save As dialog and invokes export_collage)
+    await page.locator('[data-testid="collage-export-submit"]').click();
+
+    // Modal should close cleanly after export completes
+    await expect(modal).not.toBeVisible();
   });
 });

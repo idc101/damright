@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import { ChevronRight, ChevronLeft, Tv, Images, Copy, AlertTriangle, Cloud, Settings, Sparkles } from "lucide-react";
+import { ChevronRight, ChevronLeft, Tv, Images, Copy, AlertTriangle, Cloud, Settings, Sparkles, LayoutGrid } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { message } from "@tauri-apps/plugin-dialog";
@@ -21,6 +21,8 @@ import { MoveFolderModal } from "./components/common/MoveFolderModal";
 import { TagModal } from "./components/common/TagModal";
 import { EditCaptureDateModal } from "./components/common/EditCaptureDateModal";
 import { ExportModal, ExportConfig } from "./components/common/ExportModal";
+import { CollageModal, CollageSourceMode } from "./components/common/CollageModal";
+import { CollageExportConfig } from "./services/api";
 import { FolderSyncModal } from "./components/FolderSyncModal";
 import { ApiProvider, useApi } from "./services/ApiProvider";
 import { useIsMobile } from "./hooks/useIsMobile";
@@ -145,6 +147,7 @@ function AppContent() {
     exporting,
     exportProgress,
     exportPhotos,
+    exportCollage,
   } = useExport();
 
   const handleRefreshFolder = useCallback(async (path: string) => {
@@ -176,6 +179,8 @@ function AppContent() {
   const [isTagModalOpen, setIsTagModalOpen] = useState(false);
   const [isDateModalOpen, setIsDateModalOpen] = useState(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [isCollageModalOpen, setIsCollageModalOpen] = useState(false);
+  const [collageSource, setCollageSource] = useState<CollageSourceMode>("selected");
   const [isMetadataOpen, setIsMetadataOpen] = useState(false);
   const [isFolderModalOpen, setIsFolderModalOpen] = useState(false);
 
@@ -469,6 +474,59 @@ function AppContent() {
     [exportPhotos]
   );
 
+  const quickCollectionPhotos = useMemo(
+    () => lib.photos.filter((p) => p.in_quick_collection),
+    [lib.photos]
+  );
+
+  const selectedPhotosForCollage = useMemo(() => {
+    if (selectedIds.size > 0) {
+      const inFiltered = lib.filteredPhotos.filter((p) => selectedIds.has(p.id));
+      if (inFiltered.length === selectedIds.size) {
+        return inFiltered;
+      }
+      const seen = new Set(inFiltered.map((p) => p.id));
+      const extras = lib.photos.filter((p) => selectedIds.has(p.id) && !seen.has(p.id));
+      return [...inFiltered, ...extras];
+    }
+    return selectedPhoto ? [selectedPhoto] : [];
+  }, [selectedIds, selectedPhoto, lib.filteredPhotos, lib.photos]);
+
+  const handleOpenCollage = useCallback(
+    (explicitSource?: CollageSourceMode) => {
+      if (explicitSource) {
+        setCollageSource(explicitSource);
+      } else if (lib.sidebarTab === "quick" && quickCollectionPhotos.length > 0 && selectedIds.size <= 1) {
+        setCollageSource("quick");
+      } else if (selectedIds.size > 1) {
+        setCollageSource("selected");
+      } else if (quickCollectionPhotos.length > 0) {
+        setCollageSource("quick");
+      } else {
+        setCollageSource("selected");
+      }
+      setIsCollageModalOpen(true);
+    },
+    [lib.sidebarTab, quickCollectionPhotos.length, selectedIds.size]
+  );
+
+  const handleExportCollage = useCallback(
+    async (config: CollageExportConfig) => {
+      try {
+        const savedPath = await exportCollage(config);
+        await message(`Successfully exported collage to:\n${savedPath}`, {
+          title: "Collage Exported",
+          kind: "info",
+        });
+      } catch (err) {
+        console.error("Collage export failed:", err);
+        await message(`Collage export failed: ${err}`, { title: "Export Error", kind: "error" });
+        throw err;
+      }
+    },
+    [exportCollage]
+  );
+
   const handlePhotosDeleted = useCallback(async () => {
     await lib.fetchPhotos(lib.searchQuery);
     await lib.fetchAllTags();
@@ -525,6 +583,7 @@ function AppContent() {
     isTagModalOpen,
     isDateModalOpen,
     isExportModalOpen,
+    isCollageModalOpen,
     handleSelect,
     selectAll,
     toggleQuickCollection: handleToggleQuickCollection,
@@ -716,6 +775,15 @@ function AppContent() {
           />
           <button
             className="panel-toggle"
+            onClick={() => handleOpenCollage()}
+            title="Create Collage from Selected or Quick Collection"
+            data-testid="header-collage-btn"
+            style={{ marginRight: "4px" }}
+          >
+            <LayoutGrid size={20} />
+          </button>
+          <button
+            className="panel-toggle"
             onClick={() => setIsSlideshowModalOpen(true)}
             title="Configure & Start Slideshow"
             style={{ marginRight: "8px" }}
@@ -768,6 +836,7 @@ function AppContent() {
               validationFilter={lib.validationFilter}
               onValidationFilterChange={lib.setValidationFilter}
               onFixAllValidationIssues={handleFixAllValidationIssues}
+              onCreateCollage={handleOpenCollage}
               selectedCount={selectedIds.size}
             />
             {!sidebarCollapsed && <Resizer onResize={handleSidebarResize} />}
@@ -814,6 +883,7 @@ function AppContent() {
               validationFilter={lib.validationFilter}
               onValidationFilterChange={lib.setValidationFilter}
               onFixAllValidationIssues={handleFixAllValidationIssues}
+              onCreateCollage={handleOpenCollage}
               selectedCount={selectedIds.size}
             />
           ) : (
@@ -840,6 +910,7 @@ function AppContent() {
                     onToggleRejected={lib.toggleRejected}
                     onToggleQuickCollection={handleToggleQuickCollection}
                     onExportPhotos={() => setIsExportModalOpen(true)}
+                    onCreateCollage={() => handleOpenCollage("selected")}
                     onAutoRename={lib.autoRename}
                     onMovePhotos={() => setIsMoveModalOpen(true)}
                     onEditDate={() => setIsDateModalOpen(true)}
@@ -857,6 +928,7 @@ function AppContent() {
                     onToggleRejected={lib.toggleRejected}
                     onToggleQuickCollection={handleToggleQuickCollection}
                     onExportPhotos={() => setIsExportModalOpen(true)}
+                    onCreateCollage={() => handleOpenCollage("selected")}
                     onAutoRename={lib.autoRename}
                     onMovePhotos={() => setIsMoveModalOpen(true)}
                     onEditDate={() => setIsDateModalOpen(true)}
@@ -879,6 +951,7 @@ function AppContent() {
                     onToggleRejected={lib.toggleRejected}
                     onToggleQuickCollection={handleToggleQuickCollection}
                     onExportPhotos={() => setIsExportModalOpen(true)}
+                    onCreateCollage={() => handleOpenCollage("selected")}
                     onAutoRename={lib.autoRename}
                     onMovePhotos={() => setIsMoveModalOpen(true)}
                     onEditDate={() => setIsDateModalOpen(true)}
@@ -1017,6 +1090,16 @@ function AppContent() {
           selectedIds={selectedIds.size > 0 ? Array.from(selectedIds) : selectedPhoto ? [selectedPhoto.id] : []}
           onClose={() => setIsExportModalOpen(false)}
           onExport={handleExportPhotos}
+        />
+      )}
+
+      {isCollageModalOpen && (
+        <CollageModal
+          initialSource={collageSource}
+          selectedPhotos={selectedPhotosForCollage}
+          quickCollectionPhotos={quickCollectionPhotos}
+          onClose={() => setIsCollageModalOpen(false)}
+          onExport={handleExportCollage}
         />
       )}
 

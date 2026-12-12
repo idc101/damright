@@ -155,3 +155,32 @@ test("renders batch Delete Files button and deletes all selected photos without 
   expect(onClose).toHaveBeenCalled();
 });
 
+test("renders Create Collage option when multiple photos are selected", async () => {
+  const onCreateCollage = vi.fn();
+  const onClose = vi.fn();
+
+  render(
+    <PhotoContextMenu
+      x={10}
+      y={10}
+      photo={mockPhoto}
+      selectedIds={new Set(["1", "2"])}
+      onClose={onClose}
+      onToggleRejected={() => {}}
+      onCreateCollage={onCreateCollage}
+      onAutoRename={async () => 1}
+      onMovePhotos={() => {}}
+      onEditDate={() => {}}
+      onSetEvent={() => {}}
+      onBatchSetEvent={() => {}}
+    />
+  );
+
+  const btn = screen.getByRole("button", { name: /Create Collage from 2 Photos/i });
+  expect(btn).toBeInTheDocument();
+
+  await userEvent.click(btn);
+  expect(onCreateCollage).toHaveBeenCalledTimes(1);
+  expect(onClose).toHaveBeenCalled();
+});
+

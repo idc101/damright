@@ -17,6 +17,7 @@ interface PhotoGridProps {
   onToggleRejected: (id: string) => void;
   onToggleQuickCollection?: () => void;
   onExportPhotos?: () => void;
+  onCreateCollage?: () => void;
   onAutoRename: (path: string, id?: string) => Promise<number>;
   onMovePhotos: () => void;
   onEditDate: () => void;
@@ -69,6 +70,7 @@ export function PhotoGrid({
   onToggleRejected,
   onToggleQuickCollection,
   onExportPhotos,
+  onCreateCollage,
   onAutoRename,
   onMovePhotos,
   onEditDate,
@@ -205,6 +207,7 @@ export function PhotoGrid({
           onToggleRejected={onToggleRejected}
           onToggleQuickCollection={onToggleQuickCollection}
           onExportPhotos={onExportPhotos}
+          onCreateCollage={onCreateCollage}
           onAutoRename={onAutoRename}
           onMovePhotos={onMovePhotos}
           onEditDate={onEditDate}

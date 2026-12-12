@@ -110,6 +110,11 @@ export class HttpApiService implements ApiService {
     return 0;
   }
 
+  async exportCollage(_config: any): Promise<string> {
+    console.warn("exportCollage not implemented in HTTP mode");
+    return "";
+  }
+
   async addSource(_callback: (path: string) => void): Promise<void> {
     console.warn("Mutations not implemented in HTTP mode");
   }

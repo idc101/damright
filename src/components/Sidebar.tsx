@@ -2,7 +2,7 @@ import React, { useState, useMemo, memo } from "react";
 import "./Sidebar.css";
 import TreeView from "./TreeView";
 import { SidebarList } from "./SidebarList";
-import { ChevronLeft, Folder, Tag, Users, ChevronsDown, ChevronsUp, Copy, AlertTriangle, Cloud, Bookmark, Sparkles } from "lucide-react";
+import { ChevronLeft, Folder, Tag, Users, ChevronsDown, ChevronsUp, Copy, AlertTriangle, Cloud, Bookmark, Sparkles, LayoutGrid } from "lucide-react";
 import { Source, DirEntry, TagWithCount, PersonWithCount, Photo } from "../types";
 import { LibraryTab } from "../hooks/useLibraryState";
 
@@ -31,6 +31,7 @@ interface SidebarProps {
   validationFilter: "all" | "missing_event" | "missing_capture_time" | "bad_name" | "bad_folder";
   onValidationFilterChange: (filter: "all" | "missing_event" | "missing_capture_time" | "bad_name" | "bad_folder") => void;
   onFixAllValidationIssues: () => void;
+  onCreateCollage?: (source: "selected" | "quick") => void;
   selectedCount?: number;
 }
 
@@ -59,6 +60,7 @@ const Sidebar: React.FC<SidebarProps> = memo(({
   validationFilter,
   onValidationFilterChange,
   onFixAllValidationIssues,
+  onCreateCollage,
   selectedCount = 0
 }) => {
   const [expandTrigger, setExpandTrigger] = useState(0);
@@ -232,6 +234,21 @@ const Sidebar: React.FC<SidebarProps> = memo(({
             <p style={{ color: "var(--text-muted, #888)", fontSize: "13px", lineHeight: "1.5" }}>
               Press <strong>B</strong> on any photo in the grid to add or remove it from your Quick Collection.
             </p>
+            {onCreateCollage && (
+              <div style={{ marginTop: "16px" }}>
+                <button
+                  type="button"
+                  className="fix-issues-btn"
+                  style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", opacity: quickCount === 0 ? 0.5 : 1, cursor: quickCount === 0 ? "not-allowed" : "pointer" }}
+                  disabled={quickCount === 0}
+                  onClick={() => onCreateCollage("quick")}
+                  data-testid="quick-create-collage-btn"
+                >
+                  <LayoutGrid size={15} />
+                  Create Collage
+                </button>
+              </div>
+            )}
           </div>
         ) : activeTab === "validation" ? (
           <div className="validation-sidebar">

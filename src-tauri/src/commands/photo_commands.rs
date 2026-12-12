@@ -256,6 +256,25 @@ pub async fn export_photos<R: tauri::Runtime>(
 }
 
 #[tauri::command]
+pub async fn export_collage<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    config: crate::processing::CollageExportConfig,
+) -> Result<String, String> {
+    use tauri::Emitter;
+    let app_dir = crate::get_app_dir(&app).map_err(|e| e.to_string())?;
+    let db_path = app_dir.join("damright.db");
+
+    let app_handle = app.clone();
+    crate::handle_blocking!({
+        let conn = rusqlite::Connection::open(&db_path)?;
+        let cb = move |p: crate::processing::ProgressPayload| {
+            let _ = app_handle.emit("export-progress", p);
+        };
+        crate::processing::export_collage(&conn, config, Some(Box::new(cb)))
+    })
+}
+
+#[tauri::command]
 pub async fn delete_rejected<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     folder_path: String,

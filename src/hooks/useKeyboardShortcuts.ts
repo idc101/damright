@@ -11,6 +11,7 @@ interface KeyboardShortcutProps {
   isTagModalOpen: boolean;
   isDateModalOpen?: boolean;
   isExportModalOpen?: boolean;
+  isCollageModalOpen?: boolean;
   handleSelect: (photo: Photo, modifiers: { shift: boolean; ctrl: boolean; meta: boolean }) => void;
   selectAll?: () => void;
   toggleQuickCollection?: () => void;
@@ -33,6 +34,7 @@ export function useKeyboardShortcuts({
   isTagModalOpen,
   isDateModalOpen = false,
   isExportModalOpen = false,
+  isCollageModalOpen = false,
   handleSelect,
   selectAll,
   toggleQuickCollection,
@@ -59,7 +61,7 @@ export function useKeyboardShortcuts({
       if (viewMode === "slideshow") return;
 
       // Don't trigger shortcuts if a modal is open
-      if (isMoveModalOpen || isTagModalOpen || isExportModalOpen || isDateModalOpen) return;
+      if (isMoveModalOpen || isTagModalOpen || isExportModalOpen || isDateModalOpen || isCollageModalOpen) return;
 
       // Cmd+A / Ctrl+A to select all photos
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
@@ -173,6 +175,7 @@ export function useKeyboardShortcuts({
     isTagModalOpen, 
     isDateModalOpen,
     isExportModalOpen, 
+    isCollageModalOpen,
     selectedIds, 
     batchUpdateMetadata,
     setIsMoveModalOpen,

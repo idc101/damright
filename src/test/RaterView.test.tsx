@@ -108,6 +108,7 @@ const createMockApi = (): ApiService => ({
   movePhotos: vi.fn().mockResolvedValue(0),
   moveFolder: vi.fn().mockResolvedValue(0),
   exportPhotos: vi.fn().mockResolvedValue(0),
+  exportCollage: vi.fn().mockResolvedValue("/mock/collage.jpg"),
   addSource: vi.fn().mockResolvedValue(undefined),
   refreshFolder: vi.fn().mockResolvedValue([]),
   revealInFinder: vi.fn().mockResolvedValue(undefined),

@@ -1,5 +1,16 @@
 import { Photo, TagWithCount, PersonWithCount, Source, DirEntry, ICloudDiffResult, RankingPair, RankingQuad, PhotoScoreUpdate, RankingStats, RankingMatchResult } from "../types";
 import { ExportConfig } from "../components/common/ExportModal";
+import { CollagePlacement } from "../utils/collageLayout";
+
+export interface CollageExportConfig {
+  canvas_width: number;
+  canvas_height: number;
+  background_color: string;
+  output_path: string;
+  format: "jpeg" | "png";
+  jpeg_quality?: number;
+  placements: CollagePlacement[];
+}
 
 export interface ApiService {
   getAllPhotos(query?: string): Promise<Photo[]>;
@@ -24,6 +35,7 @@ export interface ApiService {
   movePhotos(ids: string[], destFolder: string): Promise<number>;
   moveFolder(srcPath: string, destPath: string): Promise<number>;
   exportPhotos(config: ExportConfig): Promise<number>;
+  exportCollage(config: CollageExportConfig): Promise<string>;
   addSource(callback: (path: string) => void): Promise<void>;
   refreshFolder(path: string): Promise<Photo[]>;
   revealInFinder(path: string): Promise<void>;

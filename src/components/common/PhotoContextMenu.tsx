@@ -1,5 +1,5 @@
 import React from "react";
-import { Ban, Type, Move, ExternalLink, Calendar, MapPin, Folder, Trash2, Bookmark, Download } from "lucide-react";
+import { Ban, Type, Move, ExternalLink, Calendar, MapPin, Folder, Trash2, Bookmark, Download, LayoutGrid } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { confirm, message } from "@tauri-apps/plugin-dialog";
 import { Photo } from "../../types";
@@ -13,6 +13,7 @@ interface PhotoContextMenuProps {
   onToggleRejected: (id: string) => void;
   onToggleQuickCollection?: () => void;
   onExportPhotos?: () => void;
+  onCreateCollage?: () => void;
   onAutoRename: (path: string, id?: string) => Promise<number>;
   onMovePhotos: () => void;
   onEditDate: () => void;
@@ -31,6 +32,7 @@ export const PhotoContextMenu: React.FC<PhotoContextMenuProps> = ({
   onToggleRejected,
   onToggleQuickCollection,
   onExportPhotos,
+  onCreateCollage,
   onAutoRename,
   onMovePhotos,
   onEditDate,
@@ -139,6 +141,11 @@ export const PhotoContextMenu: React.FC<PhotoContextMenuProps> = ({
           {onExportPhotos && (
             <button onClick={() => { onExportPhotos(); onClose(); }}>
               <Download size={14} /> Export {selectedCount} Photos... (Cmd+E)
+            </button>
+          )}
+          {onCreateCollage && (
+            <button onClick={() => { onCreateCollage(); onClose(); }}>
+              <LayoutGrid size={14} /> Create Collage from {selectedCount} Photos...
             </button>
           )}
           <button onClick={() => { onMovePhotos(); onClose(); }}>

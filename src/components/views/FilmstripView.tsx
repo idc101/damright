@@ -19,6 +19,7 @@ interface FilmstripViewProps {
   onToggleRejected: (id: string) => void;
   onToggleQuickCollection?: () => void;
   onExportPhotos?: () => void;
+  onCreateCollage?: () => void;
   onAutoRename: (path: string, id?: string) => Promise<number>;
   onMovePhotos: () => void;
   onEditDate: () => void;
@@ -70,6 +71,7 @@ export const FilmstripView = memo(function FilmstripView({
   onToggleRejected,
   onToggleQuickCollection,
   onExportPhotos,
+  onCreateCollage,
   onAutoRename,
   onMovePhotos,
   onEditDate,
@@ -281,6 +283,7 @@ export const FilmstripView = memo(function FilmstripView({
           onToggleRejected={onToggleRejected}
           onToggleQuickCollection={onToggleQuickCollection}
           onExportPhotos={onExportPhotos}
+          onCreateCollage={onCreateCollage}
           onAutoRename={onAutoRename}
           onMovePhotos={onMovePhotos}
           onEditDate={onEditDate}
