@@ -275,3 +275,170 @@ test("displays relative path and copy menu", async () => {
   // Verify writeText was called with filename
   expect(navigator.clipboard.writeText).toHaveBeenCalledWith("1.jpg");
 });
+
+test("editing existing title preserves text and supports save, cancel, and Escape", async () => {
+  const photosWithText = [
+    {
+      ...mockPhotos[0],
+      title: "Original Title",
+      description: "Original Description",
+    },
+  ];
+  (invoke as any).mockImplementation((cmd: string) => {
+    if (cmd === "get_all_photos") return Promise.resolve(photosWithText);
+    if (cmd === "get_all_sources") return Promise.resolve([{ id: "src1", path: "/path", name: "Mock Source" }]);
+    if (cmd === "get_all_tags") return Promise.resolve([]);
+    if (cmd === "get_dir_tree") return Promise.resolve({ name: "root", path: "/", children: [], photo_count: 1 });
+    return Promise.resolve();
+  });
+
+  await act(async () => {
+    render(<App />);
+  });
+
+  fireEvent.click(screen.getByAltText("thumbnail"));
+  expect(screen.getByText("Original Title")).toBeInTheDocument();
+
+  // Start editing title: input should be pre-populated with existing title
+  fireEvent.click(screen.getByTitle("Edit Title"));
+  const titleInput = screen.getByLabelText("Title") as HTMLInputElement;
+  expect(titleInput.value).toBe("Original Title");
+
+  // Modify and cancel: should revert without saving
+  fireEvent.change(titleInput, { target: { value: "Changed Title" } });
+  fireEvent.click(screen.getByTitle("Cancel Title Edit"));
+
+  expect(screen.getByText("Original Title")).toBeInTheDocument();
+  expect(invoke).not.toHaveBeenCalledWith("set_metadata", expect.anything());
+
+  // Re-open edit: should still show original title, and Escape should cancel
+  fireEvent.click(screen.getByTitle("Edit Title"));
+  const reopenedInput = screen.getByLabelText("Title") as HTMLInputElement;
+  expect(reopenedInput.value).toBe("Original Title");
+  fireEvent.change(reopenedInput, { target: { value: "Temporary Edit" } });
+  fireEvent.keyDown(reopenedInput, { key: "Escape" });
+
+  expect(screen.getByText("Original Title")).toBeInTheDocument();
+  expect(invoke).not.toHaveBeenCalledWith("set_metadata", expect.anything());
+
+  // Edit and save
+  fireEvent.click(screen.getByTitle("Edit Title"));
+  const saveInput = screen.getByLabelText("Title") as HTMLInputElement;
+  expect(saveInput.value).toBe("Original Title");
+  fireEvent.change(saveInput, { target: { value: "Updated Title" } });
+  await act(async () => {
+    fireEvent.click(screen.getByTitle("Save Title"));
+  });
+
+  expect(invoke).toHaveBeenCalledWith("set_metadata", {
+    id: "1",
+    rating: 0,
+    tags: "",
+    title: "Updated Title",
+    description: "Original Description",
+  });
+  expect(screen.getByText("Updated Title")).toBeInTheDocument();
+});
+
+test("editing existing description preserves text and supports save, cancel, and Escape", async () => {
+  const photosWithText = [
+    {
+      ...mockPhotos[0],
+      title: "Original Title",
+      description: "Original Description",
+    },
+  ];
+  (invoke as any).mockImplementation((cmd: string) => {
+    if (cmd === "get_all_photos") return Promise.resolve(photosWithText);
+    if (cmd === "get_all_sources") return Promise.resolve([{ id: "src1", path: "/path", name: "Mock Source" }]);
+    if (cmd === "get_all_tags") return Promise.resolve([]);
+    if (cmd === "get_dir_tree") return Promise.resolve({ name: "root", path: "/", children: [], photo_count: 1 });
+    return Promise.resolve();
+  });
+
+  await act(async () => {
+    render(<App />);
+  });
+
+  fireEvent.click(screen.getByAltText("thumbnail"));
+  expect(screen.getByText("Original Description")).toBeInTheDocument();
+
+  // Start editing description: textarea should be pre-populated with existing description
+  fireEvent.click(screen.getByTitle("Edit Description"));
+  const descInput = screen.getByLabelText("Description") as HTMLTextAreaElement;
+  expect(descInput.value).toBe("Original Description");
+
+  // Modify and cancel: should revert without saving
+  fireEvent.change(descInput, { target: { value: "Changed Description" } });
+  fireEvent.click(screen.getByTitle("Cancel Description Edit"));
+
+  expect(screen.getByText("Original Description")).toBeInTheDocument();
+  expect(invoke).not.toHaveBeenCalledWith("set_metadata", expect.anything());
+
+  // Re-open edit: should still show original description, and Escape should cancel
+  fireEvent.click(screen.getByTitle("Edit Description"));
+  const reopenedDesc = screen.getByLabelText("Description") as HTMLTextAreaElement;
+  expect(reopenedDesc.value).toBe("Original Description");
+  fireEvent.change(reopenedDesc, { target: { value: "Draft Description" } });
+  fireEvent.keyDown(reopenedDesc, { key: "Escape" });
+
+  expect(screen.getByText("Original Description")).toBeInTheDocument();
+  expect(invoke).not.toHaveBeenCalledWith("set_metadata", expect.anything());
+
+  // Edit and save
+  fireEvent.click(screen.getByTitle("Edit Description"));
+  const saveDesc = screen.getByLabelText("Description") as HTMLTextAreaElement;
+  expect(saveDesc.value).toBe("Original Description");
+  fireEvent.change(saveDesc, { target: { value: "Updated Description" } });
+  await act(async () => {
+    fireEvent.click(screen.getByTitle("Save Description"));
+  });
+
+  expect(invoke).toHaveBeenCalledWith("set_metadata", {
+    id: "1",
+    rating: 0,
+    tags: "",
+    title: "Original Title",
+    description: "Updated Description",
+  });
+  expect(screen.getByText("Updated Description")).toBeInTheDocument();
+});
+
+test("canceling new title or description reverts to empty state and switching photos resets edit mode", async () => {
+  const twoPhotos = [
+    { ...mockPhotos[0], id: "1", path: "/path/1.jpg", title: "", description: "" },
+    { ...mockPhotos[0], id: "2", path: "/path/2.jpg", title: "Second Title", description: "Second Desc" },
+  ];
+  (invoke as any).mockImplementation((cmd: string) => {
+    if (cmd === "get_all_photos") return Promise.resolve(twoPhotos);
+    if (cmd === "get_all_sources") return Promise.resolve([{ id: "src1", path: "/path", name: "Mock Source" }]);
+    if (cmd === "get_all_tags") return Promise.resolve([]);
+    if (cmd === "get_dir_tree") return Promise.resolve({ name: "root", path: "/", children: [], photo_count: 2 });
+    return Promise.resolve();
+  });
+
+  await act(async () => {
+    render(<App />);
+  });
+
+  const thumbs = screen.getAllByAltText("thumbnail");
+  fireEvent.click(thumbs[0]);
+
+  // Add title then cancel
+  fireEvent.click(screen.getByTitle("Add Title"));
+  fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Unsaved Title" } });
+  fireEvent.click(screen.getByTitle("Cancel Title Edit"));
+  expect(screen.queryByLabelText("Title")).not.toBeInTheDocument();
+  expect(screen.getByTitle("Add Title")).toBeInTheDocument();
+
+  // Add description then switch to second photo while editing
+  fireEvent.click(screen.getByTitle("Add Description"));
+  fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Unsaved Desc" } });
+  fireEvent.click(thumbs[1]);
+
+  // Should exit edit mode and display second photo's text
+  expect(screen.queryByLabelText("Description")).not.toBeInTheDocument();
+  expect(screen.getByText("Second Title")).toBeInTheDocument();
+  expect(screen.getByText("Second Desc")).toBeInTheDocument();
+  expect(invoke).not.toHaveBeenCalledWith("set_metadata", expect.anything());
+});

@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Star, Edit2, FileText, Check, Users, MapPin, Copy, Tag as TagIcon, Sparkles } from "lucide-react";
+import { Star, Edit2, FileText, Check, X, Users, MapPin, Copy, Tag as TagIcon, Sparkles } from "lucide-react";
 import { Photo, Source } from "../../types";
 import { TagPill } from "../common/TagPill";
 import { getPathParts, getRelativeFolderPath, getRelativeFilePath } from "../../utils/pathUtils";
@@ -42,6 +42,13 @@ export function MetadataInspectSection({
     setShowFolderMenu(false);
     setShowFileMenu(false);
   }, [photo]);
+
+  useEffect(() => {
+    setEditingTitle(false);
+    setEditingDesc(false);
+    setTempTitle("");
+    setTempDesc("");
+  }, [photo.id]);
 
   useEffect(() => {
     const handleClickOutside = () => {
@@ -99,13 +106,33 @@ export function MetadataInspectSection({
     setShowFileMenu(false);
   };
 
+  const handleStartTitleEdit = () => {
+    setTempTitle(photo.title || "");
+    setEditingTitle(true);
+  };
+
   const handleTitleSave = () => {
     updateMetadata(photo.id, photo.rating, photo.tags, tempTitle, photo.description || "");
     setEditingTitle(false);
   };
 
+  const handleTitleCancel = () => {
+    setTempTitle(photo.title || "");
+    setEditingTitle(false);
+  };
+
+  const handleStartDescEdit = () => {
+    setTempDesc(photo.description || "");
+    setEditingDesc(true);
+  };
+
   const handleDescSave = () => {
     updateMetadata(photo.id, photo.rating, photo.tags, photo.title || "", tempDesc);
+    setEditingDesc(false);
+  };
+
+  const handleDescCancel = () => {
+    setTempDesc(photo.description || "");
     setEditingDesc(false);
   };
 
@@ -177,12 +204,12 @@ export function MetadataInspectSection({
           <h3><FileText size={18} /> Text Info</h3>
           <div style={{ display: 'flex', gap: '8px' }}>
             {!editingTitle && !photo.title && (
-              <button className="text-button-small" onClick={() => setEditingTitle(true)} title="Add Title">
+              <button type="button" className="text-button-small" onClick={handleStartTitleEdit} title="Add Title">
                 + Title
               </button>
             )}
             {!editingDesc && !photo.description && (
-              <button className="text-button-small" onClick={() => setEditingDesc(true)} title="Add Description">
+              <button type="button" className="text-button-small" onClick={handleStartDescEdit} title="Add Description">
                 + Desc
               </button>
             )}
@@ -191,26 +218,34 @@ export function MetadataInspectSection({
 
         {(photo.title || editingTitle) && (
           <div className="control-group">
-            <label className="label-with-action">
-              Title
+            <div className="label-with-action control-label">
+              <label htmlFor="metadata-title-input">Title</label>
               {!editingTitle ? (
-                <button className="text-button-small" onClick={() => setEditingTitle(true)}>
+                <button type="button" className="text-button-small" onClick={handleStartTitleEdit} title="Edit Title">
                   <Edit2 size={12} /> Edit
                 </button>
               ) : (
-                <button className="text-button-small success" onClick={handleTitleSave}>
-                  <Check size={12} /> Save
-                </button>
+                <div className="inline-edit-actions">
+                  <button type="button" className="text-button-small cancel" onClick={handleTitleCancel} title="Cancel Title Edit">
+                    <X size={12} /> Cancel
+                  </button>
+                  <button type="button" className="text-button-small success" onClick={handleTitleSave} title="Save Title">
+                    <Check size={12} /> Save
+                  </button>
+                </div>
               )}
-            </label>
+            </div>
             {editingTitle ? (
-              <input 
-                type="text" 
+              <input
+                id="metadata-title-input"
+                type="text"
                 className="edit-input"
                 value={tempTitle}
                 onChange={(e) => setTempTitle(e.target.value)}
-                onBlur={handleTitleSave}
-                onKeyDown={(e) => e.key === 'Enter' && handleTitleSave()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleTitleSave();
+                  if (e.key === 'Escape') handleTitleCancel();
+                }}
                 autoFocus
               />
             ) : (
@@ -223,24 +258,33 @@ export function MetadataInspectSection({
 
         {(photo.description || editingDesc) && (
           <div className="control-group">
-            <label className="label-with-action">
-              Description
+            <div className="label-with-action control-label">
+              <label htmlFor="metadata-desc-input">Description</label>
               {!editingDesc ? (
-                <button className="text-button-small" onClick={() => setEditingDesc(true)}>
+                <button type="button" className="text-button-small" onClick={handleStartDescEdit} title="Edit Description">
                   <Edit2 size={12} /> Edit
                 </button>
               ) : (
-                <button className="text-button-small success" onClick={handleDescSave}>
-                  <Check size={12} /> Save
-                </button>
+                <div className="inline-edit-actions">
+                  <button type="button" className="text-button-small cancel" onClick={handleDescCancel} title="Cancel Description Edit">
+                    <X size={12} /> Cancel
+                  </button>
+                  <button type="button" className="text-button-small success" onClick={handleDescSave} title="Save Description">
+                    <Check size={12} /> Save
+                  </button>
+                </div>
               )}
-            </label>
+            </div>
             {editingDesc ? (
-              <textarea 
+              <textarea
+                id="metadata-desc-input"
                 className="edit-textarea"
                 value={tempDesc}
                 onChange={(e) => setTempDesc(e.target.value)}
-                onBlur={handleDescSave}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') handleDescCancel();
+                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') handleDescSave();
+                }}
                 autoFocus
               />
             ) : (

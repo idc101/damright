@@ -99,12 +99,34 @@
   text-decoration: underline;
 }
 
+.control-label {
+  margin-bottom: 0.5rem;
+}
+
+.control-label label {
+  margin-bottom: 0;
+}
+
+.inline-edit-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .text-button-small.success {
   color: #4caf50;
 }
 
 .text-button-small.success:hover {
   color: #66bb6a;
+}
+
+.text-button-small.cancel {
+  color: #999;
+}
+
+.text-button-small.cancel:hover {
+  color: #ddd;
 }
 
 .edit-input {
