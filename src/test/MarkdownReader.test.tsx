@@ -105,4 +105,30 @@ Inline ![Nested](../../2023/2023-08-31 Banfield BBQ/20130831T235113-3db.JPG) and
     ).toBe("C:/Photos/2013/Other/img.jpg");
     expect(normalizeRelativePath("", "./photo.jpg")).toBe("photo.jpg");
   });
+
+  it("renders multiple images placed on a single markdown line", () => {
+    const mdMultiLine = `
+Once we found the right mall we let Holly loose in the wet play area
+
+![Jurong East - 30](20130224T055653-977.JPG) ![Jurong East - 28](20130224T055610-65b.JPG) ![Jurong East - 26](20130224T055517-624.JPG)
+
+Everyone was tired after wet play.
+`;
+
+    render(
+      <ApiProvider>
+        <MarkdownReader photo={mockPhoto} content={mdMultiLine} variant="lightbox" />
+      </ApiProvider>
+    );
+
+    expect(screen.getByAltText("Jurong East - 30").getAttribute("src")).toBe(
+      "/api/asset?path=/photos/2024/07-14-hiking/20130224T055653-977.JPG"
+    );
+    expect(screen.getByAltText("Jurong East - 28").getAttribute("src")).toBe(
+      "/api/asset?path=/photos/2024/07-14-hiking/20130224T055610-65b.JPG"
+    );
+    expect(screen.getByAltText("Jurong East - 26").getAttribute("src")).toBe(
+      "/api/asset?path=/photos/2024/07-14-hiking/20130224T055517-624.JPG"
+    );
+  });
 });

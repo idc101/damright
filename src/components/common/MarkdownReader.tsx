@@ -237,14 +237,17 @@ export const MarkdownReader: React.FC<MarkdownReaderProps> = ({
         continue;
       }
 
-      // Standalone Image: ![alt](src)
-      const standaloneImageMatch = trimmed.match(/^!\[(.*?)\]\((.*?)\)$/);
-      if (standaloneImageMatch) {
-        blocks.push({
-          type: "image",
-          imageAlt: standaloneImageMatch[1],
-          imageSrc: standaloneImageMatch[2],
-        });
+      // Standalone Image(s): one or more ![alt](src) on a line (separated by optional whitespace)
+      if (/^(?:!\[[^\]]*\]\([^)]+\)\s*)+$/.test(trimmed)) {
+        const imgRegex = /!\[([^\]]*)\]\(([^)]+)\)/g;
+        let match: RegExpExecArray | null;
+        while ((match = imgRegex.exec(trimmed)) !== null) {
+          blocks.push({
+            type: "image",
+            imageAlt: match[1],
+            imageSrc: match[2],
+          });
+        }
         i++;
         continue;
       }
@@ -260,6 +263,7 @@ export const MarkdownReader: React.FC<MarkdownReaderProps> = ({
         !lines[i].trim().startsWith(">") &&
         !/^[-*+]\s+/.test(lines[i].trim()) &&
         !/^\d+\.\s+/.test(lines[i].trim()) &&
+        !/^(?:!\[[^\]]*\]\([^)]+\)\s*)+$/.test(lines[i].trim()) &&
         lines[i].trim() !== "---" &&
         lines[i].trim() !== "***"
       ) {
@@ -276,14 +280,14 @@ export const MarkdownReader: React.FC<MarkdownReaderProps> = ({
   const renderInline = (text: string): React.ReactNode[] => {
     const nodes: React.ReactNode[] = [];
     // Tokenize inline markdown: images, links, code, bold/italic
-    const regex = /(!\[.*?\]\(.*?\)|\[.*?\]\(.*?\)|`[^`]+`|\*\*\*.*?\*\*\*|\*\*.*?\*\*|\*.*?\*|__.*?__|_.*?_)/g;
+    const regex = /(!\[[^\]]*\]\([^)]+\)|\[[^\]]*\]\([^)]+\)|`[^`]+`|\*\*\*.*?\*\*\*|\*\*.*?\*\*|\*.*?\*|__.*?__|_.*?_)/g;
     const parts = text.split(regex);
 
     parts.forEach((part, idx) => {
       if (!part) return;
 
       // Image: ![alt](src)
-      const imgMatch = part.match(/^!\[(.*?)\]\((.*?)\)$/);
+      const imgMatch = part.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
       if (imgMatch) {
         const alt = imgMatch[1];
         const src = resolveImageSrc(imgMatch[2]);
@@ -297,7 +301,7 @@ export const MarkdownReader: React.FC<MarkdownReaderProps> = ({
       }
 
       // Link: [text](url)
-      const linkMatch = part.match(/^\[(.*?)\]\((.*?)\)$/);
+      const linkMatch = part.match(/^\[([^\]]*)\]\(([^)]+)\)$/);
       if (linkMatch) {
         nodes.push(
           <a
