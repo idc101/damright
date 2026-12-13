@@ -23,6 +23,7 @@ interface SlideshowViewProps {
   sleepStart?: string;
   sleepEnd?: string;
   onRefreshPhotos?: () => Promise<void>;
+  refreshIntervalMs?: number;
 }
 
 interface ImageLayerState {
@@ -50,6 +51,7 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
   sleepStart = "21:00",
   sleepEnd = "06:30",
   onRefreshPhotos,
+  refreshIntervalMs = 3600 * 1000,
 }) => {
   const api = useApi();
   const [photoQueue, setPhotoQueue] = useState<Photo[]>([]);
@@ -110,26 +112,52 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
 
   // Shuffle or order photos on mount or when photo list changes
   useEffect(() => {
-    if (photos.length > 0) {
-      const photoIds = photos.map((p) => p.id).join(",");
-      if (photoIds !== prevPhotoIdsRef.current) {
-        prevPhotoIdsRef.current = photoIds;
-        setPhotoQueue(shuffle ? shufflePhotosWithRecency(photos) : [...photos]);
-        setTimeOffset(0);
-        setCurrentSlideNum(-1);
-        activeLayerRef.current = null;
-      }
+    if (photos.length === 0) {
+      prevPhotoIdsRef.current = "";
+      setPhotoQueue([]);
+      return;
+    }
+
+    const photoIds = photos.map((p) => p.id).join(",");
+    if (photoIds !== prevPhotoIdsRef.current) {
+      prevPhotoIdsRef.current = photoIds;
+      setPhotoQueue(shuffle ? shufflePhotosWithRecency(photos) : [...photos]);
+      setTimeOffset(0);
+      setCurrentSlideNum(-1);
+      activeLayerRef.current = null;
+    } else {
+      // Same photo IDs, but metadata or edits may have changed on poll:
+      // refresh Photo objects in-place without resetting queue order or playback position.
+      const byId = new Map(photos.map((p) => [p.id, p]));
+      setPhotoQueue((prev) => prev.map((p) => byId.get(p.id) ?? p));
+      setLayerA((prev) => {
+        if (!prev.photo) return prev;
+        const updated = byId.get(prev.photo.id);
+        return updated && updated !== prev.photo ? { ...prev, photo: updated } : prev;
+      });
+      setLayerB((prev) => {
+        if (!prev.photo) return prev;
+        const updated = byId.get(prev.photo.id);
+        return updated && updated !== prev.photo ? { ...prev, photo: updated } : prev;
+      });
     }
   }, [photos, shuffle]);
 
-  // Periodic background refresh for 24/7 TV kiosk mode
+  // Keep latest refresh callback in a ref so parent re-renders don't reset the hourly timer
+  const onRefreshPhotosRef = useRef(onRefreshPhotos);
   useEffect(() => {
-    if (!onRefreshPhotos) return;
-    const intervalId = setInterval(() => {
-      onRefreshPhotos().catch((err) => console.error("Slideshow photo refresh error:", err));
-    }, 3600 * 1000);
-    return () => clearInterval(intervalId);
+    onRefreshPhotosRef.current = onRefreshPhotos;
   }, [onRefreshPhotos]);
+
+  // Periodic background refresh for 24/7 TV kiosk mode
+  const hasRefreshCallback = Boolean(onRefreshPhotos);
+  useEffect(() => {
+    if (!hasRefreshCallback) return;
+    const intervalId = setInterval(() => {
+      onRefreshPhotosRef.current?.().catch((err) => console.error("Slideshow photo refresh error:", err));
+    }, refreshIntervalMs);
+    return () => clearInterval(intervalId);
+  }, [hasRefreshCallback, refreshIntervalMs]);
 
   // Update clock and sleep status every second
   useEffect(() => {
@@ -313,7 +341,16 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
         animationARef.current = null;
       }
     }
-  }, [layerA, interval]);
+  }, [
+    layerA.isActive,
+    layerA.src,
+    layerA.isKenBurnsActive,
+    layerA.baseWidth,
+    layerA.baseHeight,
+    layerA.state1,
+    layerA.state2,
+    interval,
+  ]);
 
   // Trigger Ken Burns animation / clear inline sizing on Layer B DOM element when layerB state updates
   useEffect(() => {
@@ -343,7 +380,16 @@ export const SlideshowView: React.FC<SlideshowViewProps> = ({
         animationBRef.current = null;
       }
     }
-  }, [layerB, interval]);
+  }, [
+    layerB.isActive,
+    layerB.src,
+    layerB.isKenBurnsActive,
+    layerB.baseWidth,
+    layerB.baseHeight,
+    layerB.state1,
+    layerB.state2,
+    interval,
+  ]);
 
   // Time-based checker loop
   const updateImage = useCallback(() => {

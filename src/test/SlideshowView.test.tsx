@@ -371,4 +371,152 @@ test("renders dedicated full-screen markdown slide for text/markdown media asset
   vi.useRealTimers();
 });
 
+test("registers hourly background refresh by default", () => {
+  vi.useFakeTimers();
+  const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
+  const onRefreshPhotos = vi.fn().mockResolvedValue(undefined);
+
+  render(
+    <ApiProvider>
+      <SlideshowView
+        photos={[mockPhotos[0]]}
+        interval={300}
+        kenBurns={false}
+        onClose={() => {}}
+        onRefreshPhotos={onRefreshPhotos}
+      />
+    </ApiProvider>
+  );
+
+  expect(setIntervalSpy).toHaveBeenCalledWith(expect.any(Function), 3600 * 1000);
+
+  setIntervalSpy.mockRestore();
+  vi.useRealTimers();
+});
+
+test("updates active and queued photo metadata in-place on poll without restarting Ken Burns", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(2024, 0, 1, 12, 0, 0));
+
+  const onRefreshPhotos = vi.fn().mockResolvedValue(undefined);
+
+  const initialPhotos: Photo[] = [
+    {
+      ...mockPhotos[0],
+      title: "Original Title 1",
+      description: "Original Description 1",
+    },
+    {
+      ...mockPhotos[1],
+      title: "Original Title 2",
+      description: "Original Description 2",
+    },
+  ];
+
+  const { rerender } = render(
+    <ApiProvider>
+      <SlideshowView
+        photos={initialPhotos}
+        interval={300}
+        kenBurns={true}
+        shuffle={false}
+        onClose={() => {}}
+        picturesBase="/path"
+        onRefreshPhotos={onRefreshPhotos}
+        refreshIntervalMs={2000}
+      />
+    </ApiProvider>
+  );
+
+  // Flush initial render, async getPreviewUrl, and Image onload setTimeout
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    vi.advanceTimersByTime(100);
+    await Promise.resolve();
+    vi.advanceTimersByTime(1000);
+    await Promise.resolve();
+  });
+
+  // Determine which photo is currently displayed on the initial slot
+  const initialDisplayedTitle = screen.queryByText("Original Title 1")
+    ? "Original Title 1"
+    : "Original Title 2";
+  const initialIndex = initialDisplayedTitle === "Original Title 1" ? 0 : 1;
+  const otherIndex = initialIndex === 0 ? 1 : 0;
+
+  expect(screen.getByText(initialDisplayedTitle)).toBeInTheDocument();
+  const animateCallsBeforeRefresh = (window.HTMLElement.prototype.animate as any).mock.calls.length;
+  expect(animateCallsBeforeRefresh).toBeGreaterThan(0);
+
+  // Trigger periodic background refresh (still within the same 300s slide slot)
+  await act(async () => {
+    vi.advanceTimersByTime(1000);
+    await Promise.resolve();
+  });
+  expect(onRefreshPhotos).toHaveBeenCalledTimes(1);
+
+  // Re-render with updated metadata for the exact same photo IDs
+  const updatedPhotos: Photo[] = [
+    {
+      ...initialPhotos[0],
+      title: "Updated Title 1",
+      description: "Updated Description 1",
+      exposure: 0.5,
+    },
+    {
+      ...initialPhotos[1],
+      title: "Updated Title 2",
+      description: "Updated Description 2",
+      exposure: 0.25,
+    },
+  ];
+
+  const animateCallsRightBeforeMetadataUpdate = (window.HTMLElement.prototype.animate as any).mock.calls.length;
+
+  rerender(
+    <ApiProvider>
+      <SlideshowView
+        photos={updatedPhotos}
+        interval={300}
+        kenBurns={true}
+        shuffle={false}
+        onClose={() => {}}
+        picturesBase="/path"
+        onRefreshPhotos={onRefreshPhotos}
+        refreshIntervalMs={2000}
+      />
+    </ApiProvider>
+  );
+
+  await act(async () => {
+    await Promise.resolve();
+  });
+
+  // Active slide's metadata overlay updates in-place immediately
+  expect(screen.getByText(updatedPhotos[initialIndex].title!)).toBeInTheDocument();
+  expect(screen.getByText(updatedPhotos[initialIndex].description!)).toBeInTheDocument();
+  // Ken Burns animation on the active slide is NOT restarted by the metadata-only refresh
+  expect((window.HTMLElement.prototype.animate as any).mock.calls.length).toBe(
+    animateCallsRightBeforeMetadataUpdate
+  );
+
+  // Advance to the next slide via keyboard arrow and confirm queued photo has updated metadata
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+    await Promise.resolve();
+    vi.advanceTimersByTime(1000);
+    await Promise.resolve();
+    await Promise.resolve();
+    vi.advanceTimersByTime(100);
+    await Promise.resolve();
+  });
+
+  expect(screen.getByText(updatedPhotos[otherIndex].title!)).toBeInTheDocument();
+  expect(screen.getByText(updatedPhotos[otherIndex].description!)).toBeInTheDocument();
+
+  vi.useRealTimers();
+});
+
+
 

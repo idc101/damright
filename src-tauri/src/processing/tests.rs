@@ -1840,3 +1840,88 @@ fn test_refresh_folder_with_markdown() {
     assert_eq!(photos[0].title, Some("Day 1".to_string()));
 }
 
+#[test]
+fn test_refresh_folder_syncs_xmp_edits_and_invalidates_preview() {
+    let dir = tempdir().unwrap();
+    let source_dir = dir.path().join("source");
+    let cache_dir = dir.path().join("cache");
+    let db_dir = dir.path().join("db");
+    fs::create_dir_all(&source_dir).unwrap();
+    fs::create_dir_all(&cache_dir).unwrap();
+    fs::create_dir_all(&db_dir).unwrap();
+
+    let db_path = db_dir.join("damright.db");
+    let conn = init_db(&db_dir).unwrap();
+    crate::db::source_repo::insert(&conn, &crate::models::Source {
+        id: "s1".to_string(),
+        path: source_dir.to_str().unwrap().to_string(),
+        name: "Source".to_string(),
+        sync_mode: "none".to_string(),
+        server_path: None,
+        archive_prefix: None,
+        rating_enabled: true,
+    }).unwrap();
+
+    // Copy a valid JPEG test asset into source_dir
+    let sample_jpg = Path::new("..").join("test_assets").join("simple.jpg");
+    let photo_path = source_dir.join("20260501T120000-abc.jpg");
+    fs::copy(&sample_jpg, &photo_path).unwrap();
+
+    // Initial import (no XMP yet)
+    let initial = import_folder_headless(
+        source_dir.to_str().unwrap(),
+        &cache_dir,
+        &db_path,
+    ).unwrap();
+    assert_eq!(initial.len(), 1);
+    assert_eq!(initial[0].rating, 0);
+    assert_eq!(initial[0].exposure, 0.0);
+    assert_eq!(initial[0].portrait_blur, None);
+    assert_eq!(initial[0].title, None);
+
+    // Seed a cached preview file so we can verify invalidation on visual edit changes
+    let preview_path = crate::processing::image::get_preview_path(&initial[0].path, &cache_dir, false);
+    fs::create_dir_all(preview_path.parent().unwrap()).unwrap();
+    fs::write(&preview_path, b"stale preview bytes").unwrap();
+    assert!(preview_path.exists());
+
+    // Simulate synced XMP sidecar edit arriving on the server
+    write_xmp(
+        photo_path.to_str().unwrap(),
+        0.75,
+        5,
+        "sunset,trip",
+        Some("Golden Hour"),
+        Some("Amazing view from the ridge"),
+        Some(0.1),
+        Some(0.1),
+        Some(0.9),
+        Some(0.9),
+        Some(1.5),
+        Some("2026-05-01 18:30:00".to_string()),
+        Some("Alpine Trip".to_string()),
+        Some(0.5),
+    ).unwrap();
+
+    // Refresh folder (as triggered by /api/sync/notify)
+    let refreshed = refresh_folder_headless(
+        source_dir.to_str().unwrap(),
+        &cache_dir,
+        &db_path,
+    ).unwrap();
+    assert_eq!(refreshed.len(), 1);
+
+    let updated = &refreshed[0];
+    assert_eq!(updated.id, initial[0].id);
+    assert_eq!(updated.rating, 5);
+    assert_eq!(updated.tags, "sunset,trip");
+    assert_eq!(updated.title.as_deref(), Some("Golden Hour"));
+    assert_eq!(updated.description.as_deref(), Some("Amazing view from the ridge"));
+    assert_eq!(updated.event.as_deref(), Some("Alpine Trip"));
+    assert!((updated.exposure - 0.75).abs() < 1e-4);
+    assert_eq!(updated.portrait_blur, Some(0.5));
+    assert_eq!(updated.crop_top, Some(0.1));
+    assert_eq!(updated.crop_angle, Some(1.5));
+    assert!(!preview_path.exists(), "Stale cached preview should be invalidated when edits change");
+}
+

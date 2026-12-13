@@ -654,7 +654,7 @@ pub fn update_full(conn: &Connection, photo: &Photo) -> anyhow::Result<()> {
             latitude = ?, longitude = ?, capture_time = ?, city = ?, state = ?, country = ?, 
             location_name = ?, title = ?, description = ?, crop_top = ?, crop_left = ?, 
             crop_bottom = ?, crop_right = ?, crop_angle = ?, perceptual_hash = ?, event = ?,
-            validation_is_valid = ?, validation_issues = ?
+            validation_is_valid = ?, validation_issues = ?, portrait_blur = ?
          WHERE id = ?",
         params![
             rel_thumb,
@@ -687,6 +687,7 @@ pub fn update_full(conn: &Connection, photo: &Photo) -> anyhow::Result<()> {
             photo.event,
             if photo.validation_is_valid { 1 } else { 0 },
             photo.validation_issues,
+            photo.portrait_blur,
             photo.id,
         ],
     )?;

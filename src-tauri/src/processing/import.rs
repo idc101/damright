@@ -157,6 +157,8 @@ pub fn import_folder<R: tauri::Runtime>(
             }
             
             let mut orientation = 1;
+            let mut exposure = 0.0;
+            let mut portrait_blur = None;
             let mut rating = 0;
             let mut tags = String::new();
             let mut event = None;
@@ -185,6 +187,10 @@ pub fn import_folder<R: tauri::Runtime>(
                     rating = doc.rating;
                     tags = doc.tags.join(",");
                     event = doc.event.clone();
+                    if let Some(exp) = doc.exposure {
+                        exposure = exp;
+                    }
+                    portrait_blur = doc.portrait_blur;
                 }
                 
                 if rating == 0 || tags.is_empty() {
@@ -210,7 +216,7 @@ pub fn import_folder<R: tauri::Runtime>(
                 id,
                 path: path.to_string_lossy().to_string(),
                 thumb_path: thumb_path.to_string_lossy().to_string(),
-                exposure: 0.0,
+                exposure,
                 rating,
                 rejected: false,
                 tags,
@@ -238,7 +244,7 @@ pub fn import_folder<R: tauri::Runtime>(
                 crop_right: extended.crop_right,
                 crop_angle: extended.crop_angle,
                 perceptual_hash: None,
-                portrait_blur: None,
+                portrait_blur,
                 validation_is_valid: true,
                 validation_issues: String::new(),
                 in_quick_collection: false,
@@ -535,6 +541,42 @@ pub fn refresh_folder<R: tauri::Runtime>(
                     photo.location_name = extended.location_name;
                     changed = true;
                 }
+
+                let exposure = xmp_doc.as_ref().and_then(|doc| doc.exposure).unwrap_or(0.0);
+                if (photo.exposure - exposure).abs() > f32::EPSILON {
+                    photo.exposure = exposure;
+                    changed = true;
+                    force_thumb_regen = true;
+                }
+
+                let portrait_blur = xmp_doc.as_ref().and_then(|doc| doc.portrait_blur);
+                if photo.portrait_blur != portrait_blur {
+                    photo.portrait_blur = portrait_blur;
+                    changed = true;
+                    force_thumb_regen = true;
+                }
+
+                let mut orientation = xmp_doc
+                    .as_ref()
+                    .and_then(|doc| doc.orientation)
+                    .or_else(|| get_exif_orientation(path))
+                    .unwrap_or(1);
+                #[cfg(target_os = "macos")]
+                if orientation == 1 && (ext == "heic" || ext == "heif") {
+                    if let Some(s_orient) = get_sips_orientation(path) {
+                        orientation = s_orient;
+                    }
+                }
+                if photo.orientation != orientation {
+                    photo.orientation = orientation;
+                    changed = true;
+                    force_thumb_regen = true;
+                }
+
+                if photo.faces != extended.faces {
+                    photo.faces = extended.faces;
+                    changed = true;
+                }
             } else if is_markdown(&ext) {
                 let md_meta = parse_markdown_metadata(path);
                 let extended = get_extended_metadata_with_xmp(path, None);
@@ -594,7 +636,8 @@ pub fn refresh_folder<R: tauri::Runtime>(
                 || photo.crop_bottom.is_some()
                 || photo.crop_right.is_some()
                 || photo.crop_angle.is_some()
-                || photo.exposure != 0.0;
+                || photo.exposure != 0.0
+                || photo.portrait_blur.is_some_and(|b| b > 0.0);
             if !thumb_path.exists() || has_adjustments {
                 force_thumb_regen = true;
             }
