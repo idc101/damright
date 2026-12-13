@@ -772,6 +772,7 @@ function AppContent() {
             importProgress={progress}
             exporting={exporting}
             exportProgress={exportProgress}
+            onRefreshSources={lib.fetchSources}
           />
           <button
             className="panel-toggle"
@@ -1135,7 +1136,11 @@ function AppContent() {
         />
       )}
 
-      <FolderSyncModal isOpen={isFolderModalOpen} onClose={() => setIsFolderModalOpen(false)} />
+      <FolderSyncModal
+        isOpen={isFolderModalOpen}
+        onClose={() => setIsFolderModalOpen(false)}
+        onRefreshSources={lib.fetchSources}
+      />
     </div>
   );
 }

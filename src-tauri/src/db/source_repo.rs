@@ -40,6 +40,39 @@ pub fn insert(conn: &Connection, source: &Source) -> anyhow::Result<()> {
     Ok(())
 }
 
+pub fn update_source(
+    conn: &Connection,
+    id: &str,
+    path: &str,
+    name: &str,
+) -> anyhow::Result<Source> {
+    let rows = conn.execute(
+        "UPDATE sources SET path = ?, name = ? WHERE id = ?",
+        params![path, name, id],
+    )?;
+    if rows == 0 {
+        anyhow::bail!("Source not found: {}", id);
+    }
+
+    let mut stmt = conn.prepare(
+        "SELECT id, path, name, sync_mode, server_path, archive_prefix, rating_enabled FROM sources WHERE id = ?",
+    )?;
+    let source = stmt.query_row(params![id], |row| {
+        let sync_mode_res: Option<String> = row.get(3).ok();
+        let rating_enabled_res: Option<i64> = row.get(6).ok();
+        Ok(Source {
+            id: row.get(0)?,
+            path: row.get(1)?,
+            name: row.get(2)?,
+            sync_mode: sync_mode_res.unwrap_or_else(|| "none".to_string()),
+            server_path: row.get(4).ok(),
+            archive_prefix: row.get(5).ok(),
+            rating_enabled: rating_enabled_res.map(|v| v != 0).unwrap_or(true),
+        })
+    })?;
+    Ok(source)
+}
+
 pub fn update_sync_settings(
     conn: &Connection,
     id: &str,
@@ -106,6 +139,12 @@ mod tests {
         assert_eq!(updated[0].server_path.as_deref(), Some("PicturesRemote"));
         assert_eq!(updated[0].archive_prefix.as_deref(), Some("archive"));
         assert_eq!(updated[0].rating_enabled, true);
+
+        let edited = update_source(&conn, "src1", "/tmp/new_pics", "New Pictures").unwrap();
+        assert_eq!(edited.path, "/tmp/new_pics");
+        assert_eq!(edited.name, "New Pictures");
+        assert_eq!(edited.sync_mode, "pull");
+        assert!(update_source(&conn, "missing-id", "/tmp/x", "X").is_err());
 
         delete_source(&conn, "src1").unwrap();
         let empty = get_all(&conn).unwrap();

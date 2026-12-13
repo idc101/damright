@@ -11,6 +11,7 @@ export interface ActivityBadgeProps {
   importProgress?: Progress | null;
   exporting?: boolean;
   exportProgress?: Progress | null;
+  onRefreshSources?: () => void;
 }
 
 export const ActivityBadge: React.FC<ActivityBadgeProps> = ({
@@ -18,6 +19,7 @@ export const ActivityBadge: React.FC<ActivityBadgeProps> = ({
   importProgress = null,
   exporting = false,
   exportProgress = null,
+  onRefreshSources,
 }) => {
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [isActivityOpen, setIsActivityOpen] = useState(false);
@@ -208,7 +210,10 @@ export const ActivityBadge: React.FC<ActivityBadgeProps> = ({
           setIsSyncModalOpen(false);
           fetchSyncStatus();
         }}
-        onRefreshSources={fetchSyncStatus}
+        onRefreshSources={() => {
+          fetchSyncStatus();
+          onRefreshSources?.();
+        }}
       />
     </div>
   );

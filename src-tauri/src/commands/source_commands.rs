@@ -5,9 +5,21 @@ use crate::DbState;
 pub fn add_source(
     state: State<DbState>,
     path: String,
+    name: Option<String>,
 ) -> Result<Source, String> {
     let conn = state.0.lock().unwrap();
-    crate::processing::add_source(&path, &conn).map_err(|e| e.to_string())
+    crate::processing::add_source_with_name(&path, name.as_deref(), &conn).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn update_source(
+    state: State<DbState>,
+    id: String,
+    path: String,
+    name: Option<String>,
+) -> Result<Source, String> {
+    let conn = state.0.lock().unwrap();
+    crate::processing::update_source(&id, &path, name.as_deref(), &conn).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

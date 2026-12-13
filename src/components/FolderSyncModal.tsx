@@ -1,15 +1,17 @@
 import React, { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { open } from '@tauri-apps/plugin-dialog';
 import {
   Folder,
+  FolderOpen,
   Server,
   Plus,
+  Pencil,
   Trash2,
   X,
   CheckCircle2,
   XCircle,
   RefreshCw,
-  Play,
   HardDrive,
   CloudUpload,
   CloudDownload,
@@ -17,13 +19,20 @@ import {
   Sparkles,
   Ban,
 } from 'lucide-react';
-import { Source, AppConfig } from '../types';
+import { Source, AppConfig, FolderSyncRule } from '../types';
 import './FolderSyncModal.css';
 
 interface FolderSyncModalProps {
   isOpen: boolean;
   onClose: () => void;
   onRefreshSources?: () => void;
+}
+
+function getFolderBasename(folderPath: string): string {
+  const trimmed = folderPath.trim().replace(/[/\\]+$/, '');
+  if (!trimmed) return '';
+  const parts = trimmed.split(/[/\\]/);
+  return parts[parts.length - 1] || trimmed;
 }
 
 export const FolderSyncModal: React.FC<FolderSyncModalProps> = ({
@@ -45,10 +54,25 @@ export const FolderSyncModal: React.FC<FolderSyncModalProps> = ({
   const [testMessage, setTestMessage] = useState('');
 
   const [saving, setSaving] = useState(false);
-  const [syncingNow, setSyncingNow] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  // Add / Edit folder sub-modal state
+  const [folderEditorMode, setFolderEditorMode] = useState<null | 'add' | 'edit'>(null);
+  const [editingSource, setEditingSource] = useState<Source | null>(null);
+  const [editorPath, setEditorPath] = useState('');
+  const [editorName, setEditorName] = useState('');
+  const [editorNameTouched, setEditorNameTouched] = useState(false);
+  const [editorError, setEditorError] = useState<string | null>(null);
+  const [editorSubmitting, setEditorSubmitting] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
+      setSaveError(null);
+      setTestStatus('idle');
+      setTestMessage('');
+      setFolderEditorMode(null);
+      setEditingSource(null);
+      setEditorError(null);
       loadData();
     }
   }, [isOpen]);
@@ -57,7 +81,7 @@ export const FolderSyncModal: React.FC<FolderSyncModalProps> = ({
     setLoadingSources(true);
     try {
       const srcList = await invoke<Source[]>('get_all_sources');
-      setSources(srcList);
+      setSources(srcList || []);
 
       const config = await invoke<AppConfig>('get_sync_config');
       setFullConfig(config);
@@ -73,15 +97,103 @@ export const FolderSyncModal: React.FC<FolderSyncModalProps> = ({
     }
   };
 
-  const handleAddFolder = async () => {
+  const openAddFolderModal = () => {
+    setFolderEditorMode('add');
+    setEditingSource(null);
+    setEditorPath('');
+    setEditorName('');
+    setEditorNameTouched(false);
+    setEditorError(null);
+  };
+
+  const openEditFolderModal = (source: Source) => {
+    const existingPath = source.path || '';
+    const existingName = source.name || '';
+    setFolderEditorMode('edit');
+    setEditingSource(source);
+    setEditorPath(existingPath);
+    setEditorName(existingName);
+    setEditorNameTouched(
+      Boolean(existingName && existingName !== getFolderBasename(existingPath))
+    );
+    setEditorError(null);
+  };
+
+  const closeFolderEditor = () => {
+    if (editorSubmitting) return;
+    setFolderEditorMode(null);
+    setEditingSource(null);
+    setEditorError(null);
+  };
+
+  const handleEditorPathChange = (value: string) => {
+    setEditorPath(value);
+    setEditorError(null);
+    if (!editorNameTouched) {
+      setEditorName(getFolderBasename(value));
+    }
+  };
+
+  const handleEditorNameChange = (value: string) => {
+    setEditorName(value);
+    setEditorNameTouched(value.trim().length > 0);
+  };
+
+  const handleBrowseFolder = async () => {
     try {
-      const newSource = await invoke<Source>('add_source', { path: '' });
-      if (newSource) {
-        await loadData();
-        if (onRefreshSources) onRefreshSources();
+      const selected = await open({
+        directory: true,
+        multiple: false,
+        defaultPath: editorPath.trim() || undefined,
+      });
+      if (selected && typeof selected === 'string') {
+        setEditorPath(selected);
+        setEditorError(null);
+        if (!editorNameTouched || !editorName.trim()) {
+          setEditorName(getFolderBasename(selected));
+        }
       }
     } catch (err) {
-      console.error('Failed to add source folder:', err);
+      console.error('Failed to open folder picker:', err);
+      setEditorError('Could not open folder picker. Enter a folder path directly.');
+    }
+  };
+
+  const handleSubmitFolderEditor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedPath = editorPath.trim();
+    if (!trimmedPath) {
+      setEditorError('Please specify a folder path.');
+      return;
+    }
+
+    const trimmedName = editorName.trim();
+    setEditorSubmitting(true);
+    setEditorError(null);
+    try {
+      if (folderEditorMode === 'add') {
+        await invoke<Source>('add_source', {
+          path: trimmedPath,
+          ...(trimmedName ? { name: trimmedName } : {}),
+        });
+      } else if (folderEditorMode === 'edit' && editingSource) {
+        await invoke<Source>('update_source', {
+          id: editingSource.id,
+          path: trimmedPath,
+          ...(trimmedName ? { name: trimmedName } : {}),
+        });
+      }
+      await loadData();
+      if (onRefreshSources) onRefreshSources();
+      setFolderEditorMode(null);
+      setEditingSource(null);
+    } catch (err: any) {
+      console.error('Failed to save source folder:', err);
+      setEditorError(
+        typeof err === 'string' ? err : err?.message || 'Failed to save folder.'
+      );
+    } finally {
+      setEditorSubmitting(false);
     }
   };
 
@@ -161,38 +273,45 @@ export const FolderSyncModal: React.FC<FolderSyncModalProps> = ({
     }
   };
 
-  const handleSaveConfig = async () => {
+  const handleSaveAndClose = async () => {
     setSaving(true);
+    setSaveError(null);
     try {
-      const existingRules = fullConfig?.server_sync?.folder_rules || {};
+      const folderRules: Record<string, FolderSyncRule> = {};
+      for (const src of sources) {
+        const trimmedSrcPath = (src.path || '').trim();
+        if (!trimmedSrcPath) continue;
+        let key = src.name || getFolderBasename(trimmedSrcPath) || trimmedSrcPath;
+        if (folderRules[key]) {
+          key = `${key}_${src.id.slice(0, 6)}`;
+        }
+        folderRules[key] = {
+          mode: src.sync_mode || 'none',
+          client_path: trimmedSrcPath,
+          server_path: src.server_path || src.name || null,
+          archive_prefix: src.archive_prefix || null,
+        };
+      }
+
       const updatedConfig: AppConfig = {
         server_sync: {
           endpoint,
           enabled,
           debounce_minutes: debounceMinutes,
-          folder_rules: existingRules,
+          folder_rules: folderRules,
         },
         local: { web_port: fullConfig?.local?.web_port || 8010 },
       };
       await invoke('save_sync_config', { config: updatedConfig });
       setFullConfig(updatedConfig);
-    } catch (err) {
+      onClose();
+    } catch (err: any) {
       console.error('Failed to save sync config:', err);
+      setSaveError(
+        typeof err === 'string' ? err : err?.message || 'Failed to save settings.'
+      );
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleSaveAndSyncNow = async () => {
-    await handleSaveConfig();
-    setSyncingNow(true);
-    try {
-      await invoke('trigger_sync_now');
-      onClose();
-    } catch (err) {
-      console.error('Sync failed:', err);
-    } finally {
-      setSyncingNow(false);
     }
   };
 
@@ -206,13 +325,19 @@ export const FolderSyncModal: React.FC<FolderSyncModalProps> = ({
             <HardDrive size={20} />
             <h2>Manage Library Folders & Home Server Sync</h2>
           </div>
-          <button className="folder-sync-close" onClick={onClose}>
+          <button
+            type="button"
+            className="folder-sync-close"
+            onClick={onClose}
+            aria-label="Close Settings"
+          >
             <X size={18} />
           </button>
         </div>
 
         <div className="folder-sync-tabs">
           <button
+            type="button"
             className={`folder-sync-tab ${activeTab === 'folders' ? 'active' : ''}`}
             onClick={() => setActiveTab('folders')}
           >
@@ -220,6 +345,7 @@ export const FolderSyncModal: React.FC<FolderSyncModalProps> = ({
             Library Folders ({sources.length})
           </button>
           <button
+            type="button"
             className={`folder-sync-tab ${activeTab === 'server' ? 'active' : ''}`}
             onClick={() => setActiveTab('server')}
           >
@@ -235,7 +361,12 @@ export const FolderSyncModal: React.FC<FolderSyncModalProps> = ({
                 <p className="folder-sync-hint">
                   Configure local photo library folders and select backup / sync behavior for each folder.
                 </p>
-                <button className="folder-sync-btn primary" onClick={handleAddFolder}>
+                <button
+                  type="button"
+                  className="folder-sync-btn primary"
+                  onClick={openAddFolderModal}
+                  data-testid="add-folder-btn"
+                >
                   <Plus size={14} /> Add Folder
                 </button>
               </div>
@@ -249,22 +380,43 @@ export const FolderSyncModal: React.FC<FolderSyncModalProps> = ({
               ) : (
                 <div className="folder-list">
                   {sources.map(source => (
-                    <div key={source.id} className="folder-card">
+                    <div
+                      key={source.id}
+                      className="folder-card"
+                      data-testid={`folder-card-${source.id}`}
+                    >
                       <div className="folder-card-main">
                         <div className="folder-card-name">
                           <Folder size={18} className="folder-icon" />
                           <div>
-                            <strong>{source.name}</strong>
-                            <div className="folder-card-path">{source.path}</div>
+                            <strong>{source.name || 'Untitled Folder'}</strong>
+                            <div className="folder-card-path">
+                              {source.path || '(No path set)'}
+                            </div>
                           </div>
                         </div>
-                        <button
-                          className="folder-remove-btn"
-                          onClick={() => handleDeleteSource(source.id)}
-                          title="Remove folder from DamRight"
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                        <div className="folder-card-actions">
+                          <button
+                            type="button"
+                            className="folder-edit-btn"
+                            onClick={() => openEditFolderModal(source)}
+                            title="Edit folder path"
+                            aria-label={`Edit ${source.name || 'folder'}`}
+                            data-testid={`edit-folder-btn-${source.id}`}
+                          >
+                            <Pencil size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            className="folder-remove-btn"
+                            onClick={() => handleDeleteSource(source.id)}
+                            title="Remove folder from DamRight"
+                            aria-label={`Remove ${source.name || 'folder'}`}
+                            data-testid={`remove-folder-btn-${source.id}`}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
                       </div>
 
                       <div className="folder-card-options">
@@ -272,6 +424,7 @@ export const FolderSyncModal: React.FC<FolderSyncModalProps> = ({
                           <span className="mode-label">Sync Mode:</span>
                           <div className="mode-pills">
                             <button
+                              type="button"
                               className={`mode-pill ${source.sync_mode === 'push' ? 'active push' : ''}`}
                               onClick={() => handleUpdateSourceMode(source, 'push')}
                               title="Backup local photos to server"
@@ -279,6 +432,7 @@ export const FolderSyncModal: React.FC<FolderSyncModalProps> = ({
                               <CloudUpload size={12} /> Push (Backup)
                             </button>
                             <button
+                              type="button"
                               className={`mode-pill ${source.sync_mode === 'pull' ? 'active pull' : ''}`}
                               onClick={() => handleUpdateSourceMode(source, 'pull')}
                               title="Download server Inbox photos to laptop"
@@ -286,6 +440,7 @@ export const FolderSyncModal: React.FC<FolderSyncModalProps> = ({
                               <CloudDownload size={12} /> Pull (Inbox)
                             </button>
                             <button
+                              type="button"
                               className={`mode-pill ${(!source.sync_mode || source.sync_mode === 'none') ? 'active none' : ''}`}
                               onClick={() => handleUpdateSourceMode(source, 'none')}
                               title="Index locally only, do not sync to server"
@@ -299,6 +454,7 @@ export const FolderSyncModal: React.FC<FolderSyncModalProps> = ({
                           <span className="mode-label">Photo Rater:</span>
                           <div className="mode-pills">
                             <button
+                              type="button"
                               className={`mode-pill ${source.rating_enabled !== false ? 'active rating-enabled' : ''}`}
                               onClick={() => handleUpdateRatingEnabled(source, true)}
                               title="Include photos in this folder in Photo Force Ranker"
@@ -306,6 +462,7 @@ export const FolderSyncModal: React.FC<FolderSyncModalProps> = ({
                               <Sparkles size={12} /> Rankable
                             </button>
                             <button
+                              type="button"
                               className={`mode-pill ${source.rating_enabled === false ? 'active rating-disabled' : ''}`}
                               onClick={() => handleUpdateRatingEnabled(source, false)}
                               title="Exclude photos in this folder from Photo Force Ranker"
@@ -388,28 +545,129 @@ export const FolderSyncModal: React.FC<FolderSyncModalProps> = ({
         </div>
 
         <div className="folder-sync-footer">
-          <button className="folder-sync-btn" onClick={onClose}>
-            Done
-          </button>
-          {enabled && (
-            <button
-              className="folder-sync-btn primary"
-              onClick={handleSaveAndSyncNow}
-              disabled={syncingNow || saving}
-            >
-              {syncingNow ? (
-                <>
-                  <RefreshCw size={14} className="spin" /> Syncing...
-                </>
-              ) : (
-                <>
-                  <Play size={14} /> Save & Sync Now
-                </>
-              )}
-            </button>
+          {saveError && (
+            <span className="folder-sync-error-text" data-testid="folder-sync-save-error">
+              {saveError}
+            </span>
           )}
+          <button
+            type="button"
+            className="folder-sync-btn primary"
+            onClick={handleSaveAndClose}
+            disabled={saving}
+            data-testid="folder-sync-save-done-btn"
+          >
+            {saving ? 'Saving...' : 'Save & Done'}
+          </button>
         </div>
       </div>
+
+      {folderEditorMode !== null && (
+        <div
+          className="folder-editor-overlay"
+          onClick={e => {
+            e.stopPropagation();
+            closeFolderEditor();
+          }}
+          data-testid="folder-editor-modal"
+        >
+          <div className="folder-editor-modal" onClick={e => e.stopPropagation()}>
+            <div className="folder-sync-header">
+              <div className="folder-sync-title">
+                <FolderOpen size={18} />
+                <h3>
+                  {folderEditorMode === 'add'
+                    ? 'Add Library Folder'
+                    : 'Edit Library Folder'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                className="folder-sync-close"
+                onClick={closeFolderEditor}
+                disabled={editorSubmitting}
+                aria-label="Close folder editor"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitFolderEditor}>
+              <div className="folder-editor-body">
+                {editorError && (
+                  <div className="folder-editor-error" data-testid="folder-editor-error">
+                    <XCircle size={14} />
+                    <span>{editorError}</span>
+                  </div>
+                )}
+
+                <div className="form-group">
+                  <label htmlFor="folder-editor-path">Folder Path</label>
+                  <div className="folder-path-picker">
+                    <input
+                      id="folder-editor-path"
+                      type="text"
+                      value={editorPath}
+                      onChange={e => handleEditorPathChange(e.target.value)}
+                      placeholder="/path/to/your/photos"
+                      className="folder-sync-input folder-path-input"
+                      data-testid="folder-editor-path-input"
+                      autoFocus
+                      disabled={editorSubmitting}
+                    />
+                    <button
+                      type="button"
+                      className="folder-sync-btn"
+                      onClick={handleBrowseFolder}
+                      disabled={editorSubmitting}
+                      data-testid="folder-editor-browse-btn"
+                    >
+                      <FolderOpen size={14} /> Browse...
+                    </button>
+                  </div>
+                </div>
+
+                <div className="form-group">
+                  <label htmlFor="folder-editor-name">Display Name (optional)</label>
+                  <input
+                    id="folder-editor-name"
+                    type="text"
+                    value={editorName}
+                    onChange={e => handleEditorNameChange(e.target.value)}
+                    placeholder="Auto-filled from folder name"
+                    className="folder-sync-input"
+                    data-testid="folder-editor-name-input"
+                    disabled={editorSubmitting}
+                  />
+                </div>
+              </div>
+
+              <div className="folder-sync-footer">
+                <button
+                  type="button"
+                  className="folder-sync-btn"
+                  onClick={closeFolderEditor}
+                  disabled={editorSubmitting}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="folder-sync-btn primary"
+                  disabled={editorSubmitting || !editorPath.trim()}
+                  data-testid="folder-editor-submit-btn"
+                >
+                  {editorSubmitting
+                    ? 'Saving...'
+                    : folderEditorMode === 'add'
+                      ? 'Add Folder'
+                      : 'Save Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

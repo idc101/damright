@@ -5,6 +5,11 @@ test.describe('Navigation', () => {
     // Robust Mock for Tauri v2
     await page.addInitScript(() => {
       window.localStorage.clear();
+      const mockSources: any[] = [
+        { id: 'src1', path: '/test', name: 'Test Source', sync_mode: 'none', rating_enabled: true }
+      ];
+      (window as any).__TRIGGER_SYNC_NOW_COUNT__ = 0;
+
       const mockInvoke = async (cmd: string, args: any) => {
         if (cmd === 'get_all_photos') {
             console.log('Mock: get_all_photos called with', args);
@@ -41,15 +46,40 @@ test.describe('Navigation', () => {
                 }
             ];
         }
-        if (cmd === 'get_all_sources') return [
-          { id: 'src1', path: '/test', name: 'Test Source', rating_enabled: true }
-        ];
-        if (cmd === 'get_dir_tree') return {
-            name: 'test',
-            path: '/test',
+        if (cmd === 'get_all_sources') return mockSources.map((s) => ({ ...s }));
+        if (cmd === 'add_source') {
+          const path = args?.path || '';
+          const derivedName = path.split(/[/\\]/).filter(Boolean).pop() || path;
+          const created = {
+            id: `src${mockSources.length + 1}`,
+            path,
+            name: args?.name || derivedName,
+            sync_mode: 'none',
+            rating_enabled: true,
+          };
+          mockSources.push(created);
+          return created;
+        }
+        if (cmd === 'update_source') {
+          const target = mockSources.find((s) => s.id === args?.id);
+          if (target) {
+            target.path = args.path;
+            const derivedName = (args.path || '').split(/[/\\]/).filter(Boolean).pop() || args.path;
+            target.name = args.name || derivedName;
+            return { ...target };
+          }
+          return null;
+        }
+        if (cmd === 'get_dir_tree') {
+          const reqPath = args?.path || '/test';
+          const reqName = reqPath.split(/[/\\]/).filter(Boolean).pop() || 'test';
+          return {
+            name: reqName,
+            path: reqPath,
             children: [],
             photo_count: 2
-        };
+          };
+        }
         if (cmd === 'get_all_tags') return [];
         if (cmd === 'get_preview') return `/test/preview_${args.photo.id}.jpg`;
         if (cmd === 'update_source_sync_settings') return null;
@@ -76,11 +106,18 @@ test.describe('Navigation', () => {
         };
         if (cmd === 'save_sync_config') return null;
         if (cmd === 'test_server_config' || cmd === 'test_s3_config') return true;
-        if (cmd === 'trigger_sync_now') return 0;
+        if (cmd === 'trigger_sync_now') {
+          (window as any).__TRIGGER_SYNC_NOW_COUNT__ += 1;
+          return 0;
+        }
         if (cmd === 'get_sync_status') return { stage: 'Idle', enabled: false, debounce_minutes: 30 };
         if (cmd === 'get_sync_diagnostics') return { total_files: 0, total_bytes: 0, rules_breakdown: [], extension_counts: [], sample_files: [] };
-        if (cmd === 'update_source_sync_settings') return null;
-        if (cmd === 'delete_source') return null;
+        if (cmd === 'delete_source') {
+          const idx = mockSources.findIndex((s) => s.id === args?.id);
+          if (idx !== -1) mockSources.splice(idx, 1);
+          return null;
+        }
+        if (cmd === 'plugin:dialog|open') return '/mock/selected/folder';
         if (cmd === 'plugin:dialog|confirm') return true;
         if (cmd === 'plugin:dialog|message') return null;
         if (cmd === 'plugin:dialog|save') return '/test/export/collage.jpg';
@@ -273,5 +310,44 @@ test.describe('Navigation', () => {
 
     // Modal should close cleanly after export completes
     await expect(modal).not.toBeVisible();
+  });
+
+  test('should add and edit folders in settings dialog and save without triggering sync', async ({ page }) => {
+    // Open Settings dialog from header
+    await page.locator('button[title="Manage Folders & Sync"]').click();
+    const settingsOverlay = page.locator('[data-testid="folder-sync-overlay"]');
+    await expect(settingsOverlay).toBeVisible();
+    await expect(settingsOverlay.getByText('Test Source')).toBeVisible();
+
+    // Add a new folder via Add Folder modal
+    await page.locator('[data-testid="add-folder-btn"]').click();
+    const editorModal = page.locator('[data-testid="folder-editor-modal"]');
+    await expect(editorModal).toBeVisible();
+    await page.locator('[data-testid="folder-editor-path-input"]').fill('/Users/test/Vacations');
+    await page.locator('[data-testid="folder-editor-submit-btn"]').click();
+    await expect(editorModal).not.toBeVisible();
+    await expect(settingsOverlay.getByText('/Users/test/Vacations')).toBeVisible();
+
+    // Edit existing folder via its Edit button
+    await page.locator('[data-testid="edit-folder-btn-src1"]').click();
+    await expect(editorModal).toBeVisible();
+    await page.locator('[data-testid="folder-editor-path-input"]').fill('/Users/test/UpdatedLibrary');
+    await page.locator('[data-testid="folder-editor-name-input"]').fill('Updated Library');
+    await page.locator('[data-testid="folder-editor-submit-btn"]').click();
+    await expect(editorModal).not.toBeVisible();
+    await expect(settingsOverlay.getByText('Updated Library')).toBeVisible();
+    await expect(settingsOverlay.getByText('/Users/test/UpdatedLibrary')).toBeVisible();
+
+    // Enable background backup on Server tab and verify there is no Sync Now button
+    await settingsOverlay.getByRole('button', { name: /Home Server Sync Settings/i }).click();
+    await settingsOverlay.getByLabel(/Enable Home Server Background Backup/i).check();
+    await expect(settingsOverlay.getByRole('button', { name: /Sync Now/i })).not.toBeVisible();
+
+    // Click Save & Done and verify modal closes without starting sync
+    await page.locator('[data-testid="folder-sync-save-done-btn"]').click();
+    await expect(settingsOverlay).not.toBeVisible();
+
+    const syncTriggerCount = await page.evaluate(() => (window as any).__TRIGGER_SYNC_NOW_COUNT__);
+    expect(syncTriggerCount).toBe(0);
   });
 });
