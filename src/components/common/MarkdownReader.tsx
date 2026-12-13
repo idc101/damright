@@ -21,6 +21,37 @@ interface ParsedBlock {
   imageAlt?: string;
 }
 
+export function normalizeRelativePath(baseDir: string, relSrc: string): string {
+  const normBase = baseDir.replace(/\\/g, "/");
+  const normSrc = relSrc.replace(/\\/g, "/");
+  const isAbs = normSrc.startsWith("/") || normBase.startsWith("/");
+  const combined = normSrc.startsWith("/")
+    ? normSrc
+    : normBase
+      ? `${normBase}/${normSrc}`
+      : normSrc;
+  const parts = combined.split("/");
+  const resolved: string[] = [];
+
+  for (const part of parts) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (resolved.length > 0 && resolved[resolved.length - 1] !== "..") {
+        // Preserve Windows drive root (e.g. "C:")
+        if (!(resolved.length === 1 && /^[A-Za-z]:$/.test(resolved[0]))) {
+          resolved.pop();
+        }
+      } else if (!isAbs) {
+        resolved.push("..");
+      }
+    } else {
+      resolved.push(part);
+    }
+  }
+
+  return (isAbs ? "/" : "") + resolved.join("/");
+}
+
 export const MarkdownReader: React.FC<MarkdownReaderProps> = ({
   photo,
   content: propContent,
@@ -78,11 +109,16 @@ export const MarkdownReader: React.FC<MarkdownReaderProps> = ({
   }, [photo.path]);
 
   const resolveImageSrc = (src: string): string => {
-    if (src.startsWith("http://") || src.startsWith("https://") || src.startsWith("data:") || src.startsWith("asset://")) {
-      return src;
+    const trimmedSrc = src.trim();
+    if (
+      trimmedSrc.startsWith("http://") ||
+      trimmedSrc.startsWith("https://") ||
+      trimmedSrc.startsWith("data:") ||
+      trimmedSrc.startsWith("asset://")
+    ) {
+      return trimmedSrc;
     }
-    const cleanSrc = src.startsWith("./") ? src.substring(2) : src;
-    const fullPath = photoDir ? `${photoDir}/${cleanSrc}` : cleanSrc;
+    const fullPath = normalizeRelativePath(photoDir, trimmedSrc);
     return api.getAssetUrl(fullPath);
   };
 

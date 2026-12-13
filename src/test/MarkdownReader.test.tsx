@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
-import { MarkdownReader } from "../components/common/MarkdownReader";
+import { MarkdownReader, normalizeRelativePath } from "../components/common/MarkdownReader";
 import { Photo } from "../types";
 import { ApiProvider } from "../services/ApiProvider";
 
@@ -69,5 +69,40 @@ describe("MarkdownReader", () => {
     const img = screen.getByAltText("Summit Peak");
     expect(img).toBeInTheDocument();
     expect(img.getAttribute("src")).toBe("/api/asset?path=/photos/2024/07-14-hiking/summit.jpg");
+  });
+
+  it("normalizes relative parent paths (../) for standalone and inline images", () => {
+    const mdWithRelative = `
+![Sibling Folder](../07-15-beach/waves.jpg)
+
+Inline ![Nested](../../2023/2023-08-31 Banfield BBQ/20130831T235113-3db.JPG) and ![Dot](./local.jpg) and ![Remote](https://example.com/pic.jpg).
+`;
+
+    render(
+      <ApiProvider>
+        <MarkdownReader photo={mockPhoto} content={mdWithRelative} variant="lightbox" />
+      </ApiProvider>
+    );
+
+    expect(screen.getByAltText("Sibling Folder").getAttribute("src")).toBe(
+      "/api/asset?path=/photos/2024/07-15-beach/waves.jpg"
+    );
+    expect(screen.getByAltText("Nested").getAttribute("src")).toBe(
+      "/api/asset?path=/photos/2023/2023-08-31 Banfield BBQ/20130831T235113-3db.JPG"
+    );
+    expect(screen.getByAltText("Dot").getAttribute("src")).toBe(
+      "/api/asset?path=/photos/2024/07-14-hiking/local.jpg"
+    );
+    expect(screen.getByAltText("Remote").getAttribute("src")).toBe("https://example.com/pic.jpg");
+  });
+
+  it("normalizeRelativePath handles relative, absolute, and Windows base directories", () => {
+    expect(
+      normalizeRelativePath("2013/2013-08-26 Family BBQ", "../2013-08-31 Banfield BBQ/20130831T235113-3db.JPG")
+    ).toBe("2013/2013-08-31 Banfield BBQ/20130831T235113-3db.JPG");
+    expect(
+      normalizeRelativePath("C:\\Photos\\2013\\Trip", "../Other/img.jpg")
+    ).toBe("C:/Photos/2013/Other/img.jpg");
+    expect(normalizeRelativePath("", "./photo.jpg")).toBe("photo.jpg");
   });
 });
