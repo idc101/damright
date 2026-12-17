@@ -110,13 +110,7 @@ if [ ! -f "$CLI_SOURCE_PATH" ]; then
     exit 1
 fi
 
-# Prefer /usr/local/bin, fallback to ~/.local/bin if needed
-CLI_DEST_DIR="/usr/local/bin"
-if [ ! -d "$CLI_DEST_DIR" ] || [ ! -w "$CLI_DEST_DIR" ]; then
-    if [ -d "$HOME/.local/bin" ]; then
-        CLI_DEST_DIR="$HOME/.local/bin"
-    fi
-fi
+CLI_DEST_DIR="$HOME/.local/bin"
 mkdir -p "$CLI_DEST_DIR"
 CLI_DEST_PATH="${CLI_DEST_DIR}/${CLI_NAME}"
 
