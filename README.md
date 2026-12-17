@@ -75,7 +75,7 @@ npm run server
 ```
 Environment variables supported by `damright-server`:
 - `PORT`: HTTP port (default: `8010`)
-- `DAMRIGHT_DATA_DIR`: Directory for `damright.db` and preview `cache/` (defaults to system app data directory `com.damright.app`)
+- `DAMRIGHT_DATA_DIR`: Directory for `damright.db`, `config.json`, and preview `cache/` (defaults to system app data directory `com.damright.app`)
 - `DAMRIGHT_STORAGE_DIR`: Root directory for synced photo storage on the server
 
 > **Security Note:** `damright-server` is designed for trusted local networks (LAN) or private mesh VPNs (such as Tailscale/WireGuard). Do not expose port `8010` directly to the public internet without an authenticating reverse proxy.

@@ -170,13 +170,52 @@ pub struct AppConfig {
 }
 
 pub fn get_config_dir() -> PathBuf {
-    dirs::config_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("damright")
+    crate::resolve_app_dir()
 }
 
 pub fn get_config_path() -> PathBuf {
     get_config_dir().join("config.json")
+}
+
+fn get_legacy_config_path() -> PathBuf {
+    dirs::config_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("damright")
+        .join("config.json")
+}
+
+fn migrate_legacy_config_if_needed(target_path: &Path, legacy_path: &Path) {
+    if target_path.exists() || !legacy_path.exists() || target_path == legacy_path {
+        return;
+    }
+    if let Some(parent) = target_path.parent() {
+        if let Err(e) = fs::create_dir_all(parent) {
+            eprintln!("Failed to create config directory {:?}: {}", parent, e);
+            return;
+        }
+    }
+    let migrated = match fs::rename(legacy_path, target_path) {
+        Ok(()) => true,
+        Err(_) => match fs::copy(legacy_path, target_path) {
+            Ok(_) => {
+                let _ = fs::remove_file(legacy_path);
+                true
+            }
+            Err(e) => {
+                eprintln!(
+                    "Failed to migrate config from {:?} to {:?}: {}",
+                    legacy_path, target_path, e
+                );
+                false
+            }
+        },
+    };
+    if migrated {
+        if let Some(legacy_dir) = legacy_path.parent() {
+            let _ = fs::remove_dir(legacy_dir);
+        }
+        println!("Migrated config from {:?} to {:?}", legacy_path, target_path);
+    }
 }
 
 pub fn load_config_from_path(path: &Path) -> Result<AppConfig> {
@@ -189,7 +228,11 @@ pub fn load_config_from_path(path: &Path) -> Result<AppConfig> {
 }
 
 pub fn load_config() -> Result<AppConfig> {
-    load_config_from_path(&get_config_path())
+    let config_path = get_config_path();
+    if !cfg!(debug_assertions) && std::env::var_os("DAMRIGHT_DATA_DIR").is_none() {
+        migrate_legacy_config_if_needed(&config_path, &get_legacy_config_path());
+    }
+    load_config_from_path(&config_path)
 }
 
 pub fn save_config_to_path(config: &AppConfig, path: &Path) -> Result<()> {
@@ -274,5 +317,82 @@ mod tests {
         assert_eq!(sources[0].name, "Inbox");
         assert_eq!(sources[0].path, inbox_dir.to_string_lossy().to_string());
         assert!(inbox_dir.exists());
+    }
+
+    #[test]
+    fn test_get_config_path_matches_resolve_app_dir() {
+        assert_eq!(get_config_path(), crate::resolve_app_dir().join("config.json"));
+    }
+
+    #[test]
+    fn test_migrate_legacy_config_moves_file_and_removes_empty_dir() {
+        let dir = tempdir().unwrap();
+        let legacy_dir = dir.path().join("damright");
+        let legacy_path = legacy_dir.join("config.json");
+        let target_path = dir.path().join("com.damright.app").join("config.json");
+
+        let mut config = AppConfig::default();
+        config.local.web_port = 9090;
+        save_config_to_path(&config, &legacy_path).unwrap();
+
+        migrate_legacy_config_if_needed(&target_path, &legacy_path);
+
+        assert!(target_path.exists());
+        assert!(!legacy_path.exists());
+        assert!(!legacy_dir.exists());
+        let loaded = load_config_from_path(&target_path).unwrap();
+        assert_eq!(loaded.local.web_port, 9090);
+    }
+
+    #[test]
+    fn test_migrate_legacy_config_does_not_overwrite_existing() {
+        let dir = tempdir().unwrap();
+        let legacy_path = dir.path().join("damright").join("config.json");
+        let target_path = dir.path().join("com.damright.app").join("config.json");
+
+        let mut legacy_config = AppConfig::default();
+        legacy_config.local.web_port = 9090;
+        save_config_to_path(&legacy_config, &legacy_path).unwrap();
+
+        let mut target_config = AppConfig::default();
+        target_config.local.web_port = 8123;
+        save_config_to_path(&target_config, &target_path).unwrap();
+
+        migrate_legacy_config_if_needed(&target_path, &legacy_path);
+
+        let loaded = load_config_from_path(&target_path).unwrap();
+        assert_eq!(loaded.local.web_port, 8123);
+        assert!(legacy_path.exists());
+    }
+
+    #[test]
+    fn test_migrate_legacy_config_keeps_non_empty_legacy_dir() {
+        let dir = tempdir().unwrap();
+        let legacy_dir = dir.path().join("damright");
+        let legacy_path = legacy_dir.join("config.json");
+        let other_file = legacy_dir.join("notes.txt");
+        let target_path = dir.path().join("com.damright.app").join("config.json");
+
+        save_config_to_path(&AppConfig::default(), &legacy_path).unwrap();
+        fs::write(&other_file, "keep me").unwrap();
+
+        migrate_legacy_config_if_needed(&target_path, &legacy_path);
+
+        assert!(target_path.exists());
+        assert!(!legacy_path.exists());
+        assert!(legacy_dir.exists());
+        assert!(other_file.exists());
+    }
+
+    #[test]
+    fn test_migrate_legacy_config_noop_when_missing() {
+        let dir = tempdir().unwrap();
+        let legacy_path = dir.path().join("damright").join("config.json");
+        let target_path = dir.path().join("com.damright.app").join("config.json");
+
+        migrate_legacy_config_if_needed(&target_path, &legacy_path);
+
+        assert!(!target_path.exists());
+        assert!(!target_path.parent().unwrap().exists());
     }
 }
