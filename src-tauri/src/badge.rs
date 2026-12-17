@@ -3,31 +3,40 @@ use rusqlite::Connection;
 
 #[cfg(target_os = "macos")]
 pub fn set_dock_badge(count: usize) {
-    use std::ffi::CString;
+    use std::ffi::{c_void, CString};
     use std::os::raw::c_char;
 
     extern "C" {
-        fn objc_getClass(name: *const c_char) -> *mut std::ffi::c_void;
-        fn sel_registerName(name: *const c_char) -> *mut std::ffi::c_void;
-        fn objc_msgSend(
-            target: *mut std::ffi::c_void,
-            sel: *mut std::ffi::c_void,
-            ...
-        ) -> *mut std::ffi::c_void;
+        fn objc_getClass(name: *const c_char) -> *mut c_void;
+        fn sel_registerName(name: *const c_char) -> *mut c_void;
+        // Declared without variadic arguments; always cast to the exact target
+        // method signature before calling (required by the ARM64 Apple ABI,
+        // where variadic args are passed on the stack instead of registers).
+        fn objc_msgSend();
     }
 
     unsafe {
+        let msg_send_0: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+            std::mem::transmute(objc_msgSend as *const ());
+        let msg_send_cstr: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            *const c_char,
+        ) -> *mut c_void = std::mem::transmute(objc_msgSend as *const ());
+        let msg_send_void_1: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) =
+            std::mem::transmute(objc_msgSend as *const ());
+
         let ns_app_cls = objc_getClass(CString::new("NSApplication").unwrap().as_ptr());
         if ns_app_cls.is_null() {
             return;
         }
         let sel_shared_app = sel_registerName(CString::new("sharedApplication").unwrap().as_ptr());
-        let app = objc_msgSend(ns_app_cls, sel_shared_app);
+        let app = msg_send_0(ns_app_cls, sel_shared_app);
         if app.is_null() {
             return;
         }
         let sel_dock_tile = sel_registerName(CString::new("dockTile").unwrap().as_ptr());
-        let dock_tile = objc_msgSend(app, sel_dock_tile);
+        let dock_tile = msg_send_0(app, sel_dock_tile);
         if dock_tile.is_null() {
             return;
         }
@@ -36,11 +45,14 @@ pub fn set_dock_badge(count: usize) {
         if count > 0 {
             let label_str = CString::new(count.to_string()).unwrap();
             let ns_string_cls = objc_getClass(CString::new("NSString").unwrap().as_ptr());
+            if ns_string_cls.is_null() {
+                return;
+            }
             let sel_utf8 = sel_registerName(CString::new("stringWithUTF8String:").unwrap().as_ptr());
-            let ns_str = objc_msgSend(ns_string_cls, sel_utf8, label_str.as_ptr());
-            objc_msgSend(dock_tile, sel_set_badge, ns_str);
+            let ns_str = msg_send_cstr(ns_string_cls, sel_utf8, label_str.as_ptr());
+            msg_send_void_1(dock_tile, sel_set_badge, ns_str);
         } else {
-            objc_msgSend(dock_tile, sel_set_badge, std::ptr::null_mut::<std::ffi::c_void>());
+            msg_send_void_1(dock_tile, sel_set_badge, std::ptr::null_mut());
         }
     }
 }
