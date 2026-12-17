@@ -1925,3 +1925,109 @@ fn test_refresh_folder_syncs_xmp_edits_and_invalidates_preview() {
     assert!(!preview_path.exists(), "Stale cached preview should be invalidated when edits change");
 }
 
+#[test]
+fn test_import_and_refresh_video_xmp_metadata() {
+    let dir = tempdir().unwrap();
+    let source_dir = dir.path().join("source");
+    let cache_dir = dir.path().join("cache");
+    let db_dir = dir.path().join("db");
+    fs::create_dir_all(&source_dir).unwrap();
+    fs::create_dir_all(&cache_dir).unwrap();
+    fs::create_dir_all(&db_dir).unwrap();
+
+    let db_path = db_dir.join("damright.db");
+    let conn = init_db(&db_dir).unwrap();
+    crate::db::source_repo::insert(&conn, &crate::models::Source {
+        id: "s1".to_string(),
+        path: source_dir.to_str().unwrap().to_string(),
+        name: "Source".to_string(),
+        sync_mode: "none".to_string(),
+        server_path: None,
+        archive_prefix: None,
+        rating_enabled: true,
+    }).unwrap();
+
+    // Copy sample video and write an XMP sidecar before initial import
+    let sample_mp4 = Path::new("..").join("test_assets").join("test.mp4");
+    let video_path = source_dir.join("20260501T120000-vid.mp4");
+    fs::copy(&sample_mp4, &video_path).unwrap();
+
+    write_xmp(
+        video_path.to_str().unwrap(),
+        0.0,
+        4,
+        "family,beach",
+        Some("Beach Clip"),
+        Some("Waves at sunset"),
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some("2026-05-01 12:00:00".to_string()),
+        Some("Summer Holiday".to_string()),
+        None,
+    ).unwrap();
+
+    // Initial import should load XMP rating, tags, and extended metadata for videos
+    let imported = import_folder_headless(
+        source_dir.to_str().unwrap(),
+        &cache_dir,
+        &db_path,
+    ).unwrap();
+    assert_eq!(imported.len(), 1);
+    let video = &imported[0];
+    assert_eq!(video.rating, 4);
+    assert_eq!(video.tags, "family,beach");
+    assert_eq!(video.title.as_deref(), Some("Beach Clip"));
+    assert_eq!(video.description.as_deref(), Some("Waves at sunset"));
+    assert_eq!(video.event.as_deref(), Some("Summer Holiday"));
+    assert_eq!(video.capture_time.as_deref(), Some("2026-05-01 12:00:00"));
+    assert_eq!(video.exposure, 0.0);
+    assert_eq!(video.portrait_blur, None);
+
+    // Ensure a thumbnail file exists so we verify refresh_folder preserves it on metadata updates
+    let thumb_path = Path::new(&video.thumb_path);
+    if let Some(parent) = thumb_path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    if !thumb_path.exists() {
+        fs::write(thumb_path, b"dummy video thumb").unwrap();
+    }
+
+    // Update the XMP sidecar (simulating a synced edit arriving on desktop or server)
+    write_xmp(
+        video_path.to_str().unwrap(),
+        0.0,
+        5,
+        "family,favorite,highlight",
+        Some("Best Beach Clip"),
+        Some("Golden hour waves"),
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some("2026-05-01 18:45:00".to_string()),
+        Some("Coast Trip".to_string()),
+        None,
+    ).unwrap();
+
+    // Refresh folder should sync updated XMP metadata for videos without deleting the thumbnail
+    let refreshed = refresh_folder_headless(
+        source_dir.to_str().unwrap(),
+        &cache_dir,
+        &db_path,
+    ).unwrap();
+    assert_eq!(refreshed.len(), 1);
+    let updated = &refreshed[0];
+    assert_eq!(updated.id, video.id);
+    assert_eq!(updated.rating, 5);
+    assert_eq!(updated.tags, "family,favorite,highlight");
+    assert_eq!(updated.title.as_deref(), Some("Best Beach Clip"));
+    assert_eq!(updated.description.as_deref(), Some("Golden hour waves"));
+    assert_eq!(updated.event.as_deref(), Some("Coast Trip"));
+    assert_eq!(updated.capture_time.as_deref(), Some("2026-05-01 18:45:00"));
+    assert!(thumb_path.exists(), "Video thumbnail should not be deleted on metadata-only refresh");
+}
+

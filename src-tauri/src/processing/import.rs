@@ -163,7 +163,7 @@ pub fn import_folder<R: tauri::Runtime>(
             let mut tags = String::new();
             let mut event = None;
 
-            let xmp_doc = if !is_video(&ext) && !is_markdown(&ext) {
+            let xmp_doc = if !is_markdown(&ext) {
                 XmpDocument::load_for_media(path)
             } else {
                 None
@@ -197,6 +197,12 @@ pub fn import_folder<R: tauri::Runtime>(
                     let (e_rating, e_tags) = get_embedded_metadata(path);
                     if rating == 0 { rating = e_rating; }
                     if tags.is_empty() { tags = e_tags; }
+                }
+            } else if is_video(&ext) {
+                if let Some(ref doc) = xmp_doc {
+                    rating = doc.rating;
+                    tags = doc.tags.join(",");
+                    event = doc.event.clone();
                 }
             } else if is_markdown(&ext) {
                 let md_meta = parse_markdown_metadata(path);
@@ -573,6 +579,52 @@ pub fn refresh_folder<R: tauri::Runtime>(
                     force_thumb_regen = true;
                 }
 
+                if photo.faces != extended.faces {
+                    photo.faces = extended.faces;
+                    changed = true;
+                }
+            } else if is_video(&ext) {
+                let xmp_doc = XmpDocument::load_for_media(path);
+                let (rating, tags, mut event) = if let Some(ref doc) = xmp_doc {
+                    (doc.rating, doc.tags.join(","), doc.event.clone())
+                } else {
+                    (0, String::new(), None)
+                };
+
+                let extended = get_extended_metadata_with_xmp(path, xmp_doc.as_ref());
+                if event.is_none() { event = extended.event; }
+
+                if photo.rating != rating {
+                    photo.rating = rating;
+                    changed = true;
+                }
+                if photo.tags != tags {
+                    photo.tags = tags;
+                    changed = true;
+                }
+                if photo.event != event {
+                    photo.event = event;
+                    changed = true;
+                }
+                if photo.title != extended.title {
+                    photo.title = extended.title;
+                    changed = true;
+                }
+                if photo.description != extended.description {
+                    photo.description = extended.description;
+                    changed = true;
+                }
+                if photo.capture_time != extended.capture_time {
+                    photo.capture_time = extended.capture_time;
+                    changed = true;
+                }
+                if photo.city != extended.city || photo.state != extended.state || photo.country != extended.country || photo.location_name != extended.location_name {
+                    photo.city = extended.city;
+                    photo.state = extended.state;
+                    photo.country = extended.country;
+                    photo.location_name = extended.location_name;
+                    changed = true;
+                }
                 if photo.faces != extended.faces {
                     photo.faces = extended.faces;
                     changed = true;
