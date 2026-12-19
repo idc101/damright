@@ -2031,3 +2031,103 @@ fn test_import_and_refresh_video_xmp_metadata() {
     assert!(thumb_path.exists(), "Video thumbnail should not be deleted on metadata-only refresh");
 }
 
+#[test]
+fn test_refresh_folder_regenerates_missing_video_thumbnail() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("damright.db");
+    let cache_dir = dir.path().join("cache");
+    let source_dir = dir.path().join("source");
+    fs::create_dir_all(&source_dir).unwrap();
+    fs::create_dir_all(&cache_dir).unwrap();
+
+    let conn = init_db(dir.path()).unwrap();
+    add_source(source_dir.to_str().unwrap(), &conn).unwrap();
+
+    let sample_mp4 = Path::new("..").join("test_assets").join("test.mp4");
+    let video_path = source_dir.join("20260501T120000-regen.mp4");
+    fs::copy(&sample_mp4, &video_path).unwrap();
+
+    let imported = import_folder_headless(
+        source_dir.to_str().unwrap(),
+        &cache_dir,
+        &db_path,
+    ).unwrap();
+    assert_eq!(imported.len(), 1);
+    let video = &imported[0];
+    let thumb_path = Path::new(&video.thumb_path);
+    assert!(
+        thumb_path.metadata().map(|m| m.len() > 0).unwrap_or(false),
+        "Initial import should generate a non-empty video thumbnail"
+    );
+
+    // Delete the thumbnail on disk to simulate a broken/missing video thumbnail
+    fs::remove_file(thumb_path).unwrap();
+    assert!(!thumb_path.exists());
+
+    // Refresh folder must regenerate the missing video thumbnail
+    let refreshed = refresh_folder_headless(
+        source_dir.to_str().unwrap(),
+        &cache_dir,
+        &db_path,
+    ).unwrap();
+    assert_eq!(refreshed.len(), 1);
+    let updated_thumb = Path::new(&refreshed[0].thumb_path);
+    assert!(
+        updated_thumb.metadata().map(|m| m.len() > 0).unwrap_or(false),
+        "refresh_folder should regenerate missing video thumbnail"
+    );
+}
+
+#[test]
+fn test_refresh_folder_relocates_renamed_video_thumbnail() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("damright.db");
+    let cache_dir = dir.path().join("cache");
+    let source_dir = dir.path().join("source");
+    fs::create_dir_all(&source_dir).unwrap();
+    fs::create_dir_all(&cache_dir).unwrap();
+
+    let conn = init_db(dir.path()).unwrap();
+    add_source(source_dir.to_str().unwrap(), &conn).unwrap();
+
+    let sample_mp4 = Path::new("..").join("test_assets").join("test.mp4");
+    let video_path = source_dir.join("IMG_0001.mp4");
+    fs::copy(&sample_mp4, &video_path).unwrap();
+
+    let imported = import_folder_headless(
+        source_dir.to_str().unwrap(),
+        &cache_dir,
+        &db_path,
+    ).unwrap();
+    assert_eq!(imported.len(), 1);
+    let video = &imported[0];
+    let old_thumb_path = std::path::PathBuf::from(&video.thumb_path);
+    assert!(old_thumb_path.metadata().map(|m| m.len() > 0).unwrap_or(false));
+
+    // Rename the video (updates DB path, leaves thumb_path pointing to old hash)
+    let new_path_str = crate::processing::storage::AssetStorage::rename_photo(
+        &conn,
+        &video.id,
+        "20260501T120000-renamed.mp4",
+    ).unwrap();
+    let expected_new_thumb = crate::processing::image::get_thumbnail_path(Path::new(&new_path_str), &cache_dir);
+    assert_ne!(old_thumb_path, expected_new_thumb);
+
+    // Refresh folder should update thumb_path and relocate the thumbnail to the new hash path
+    let refreshed = refresh_folder_headless(
+        source_dir.to_str().unwrap(),
+        &cache_dir,
+        &db_path,
+    ).unwrap();
+    assert_eq!(refreshed.len(), 1);
+    assert_eq!(std::path::PathBuf::from(&refreshed[0].thumb_path), expected_new_thumb);
+    assert!(
+        expected_new_thumb.metadata().map(|m| m.len() > 0).unwrap_or(false),
+        "Renamed video should have a valid thumbnail at the new expected path after refresh"
+    );
+    assert!(
+        !old_thumb_path.exists(),
+        "Old video thumbnail should be relocated rather than left orphaned"
+    );
+}
+

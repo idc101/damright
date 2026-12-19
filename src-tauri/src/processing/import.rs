@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use walkdir::WalkDir;
@@ -265,7 +265,8 @@ pub fn import_folder<R: tauri::Runtime>(
 
             // Generate thumbnail
             let mut thumb_generated = false;
-            if thumb_path.exists() {
+            let thumb_valid = thumb_path.metadata().map(|m| m.len() > 0).unwrap_or(false);
+            if thumb_valid {
                 thumb_generated = true;
                 if !is_video(&ext) && !is_markdown(&ext) {
                     // Generate perceptual hash for images to store in DB
@@ -281,78 +282,10 @@ pub fn import_folder<R: tauri::Runtime>(
                     thumb_generated = true;
                 }
             } else if is_video(&ext) {
-                #[cfg(target_os = "macos")]
-                {
-                    use std::process::Command;
-                    let thumb_parent = thumb_path.parent().unwrap();
-                    let mut cmd = Command::new("qlmanage");
-                    cmd.arg("-t")
-                        .arg("-s")
-                        .arg("400")
-                        .arg("-o")
-                        .arg(thumb_parent)
-                        .arg(path);
-                    let status = crate::processing::run_command_with_timeout(
-                        &mut cmd,
-                        std::time::Duration::from_secs(10),
-                    );
-                    
-                    if status.as_ref().map(|o| o.status.success()).unwrap_or(false) {
-                        let generated_name = format!("{}.png", path.file_name().unwrap().to_string_lossy());
-                        let generated_path = thumb_parent.join(generated_name);
-                        if generated_path.exists() {
-                            let _ = fs::rename(generated_path, &thumb_path);
-                            thumb_generated = true;
-                        }
-                    } else {
-                        let err_msg = match &status {
-                            Err(e) => format!("qlmanage timed out/failed for {}: {}", path.display(), e),
-                            Ok(output) => format!(
-                                "qlmanage failed with exit status {} for {}. stdout: '{}', stderr: '{}'",
-                                output.status,
-                                path.display(),
-                                String::from_utf8_lossy(&output.stdout),
-                                String::from_utf8_lossy(&output.stderr)
-                            )
-                        };
-                        log_to_import_log(db_path, &err_msg);
-                    }
-                }
-                #[cfg(not(target_os = "macos"))]
-                {
-                    use std::process::Command;
-                    let ffmpeg_bin = dirs::home_dir()
-                        .map(|h| h.join(".local/bin/ffmpeg"))
-                        .filter(|p| p.exists())
-                        .unwrap_or_else(|| std::path::PathBuf::from("ffmpeg"));
-                    let mut cmd = Command::new(ffmpeg_bin);
-                    cmd.arg("-ss")
-                        .arg("00:00:00")
-                        .arg("-i")
-                        .arg(path)
-                        .arg("-vframes")
-                        .arg("1")
-                        .arg("-y")
-                        .arg(&thumb_path);
-                    let status = crate::processing::run_command_with_timeout(
-                        &mut cmd,
-                        std::time::Duration::from_secs(10),
-                    );
-                    if status.as_ref().map(|o| o.status.success()).unwrap_or(false) && thumb_path.exists() {
-                        thumb_generated = true;
-                    } else {
-                        let err_msg = match &status {
-                            Err(e) => format!("ffmpeg timed out/failed for {}: {}", path.display(), e),
-                            Ok(output) => format!(
-                                "ffmpeg failed with exit status {} for {}. stdout: '{}', stderr: '{}'",
-                                output.status,
-                                path.display(),
-                                String::from_utf8_lossy(&output.stdout),
-                                String::from_utf8_lossy(&output.stderr)
-                            )
-                        };
-                        log_to_import_log(db_path, &err_msg);
-                    }
+                if let Err(e) = generate_thumbnail_image(&photo, &thumb_path) {
+                    log_to_import_log(db_path, &format!("Video thumbnail generation failed: {}", e));
+                } else {
+                    thumb_generated = true;
                 }
             } else {
                 if let Err(e) = processor.generate_thumbnail(&photo, &thumb_path) {
@@ -663,12 +596,14 @@ pub fn refresh_folder<R: tauri::Runtime>(
                 changed = true;
             }
 
+            let old_thumb_path = PathBuf::from(&photo.thumb_path);
             let expected_thumb = get_thumbnail_path(path, cache_dir);
             let expected_thumb_str = expected_thumb.to_string_lossy().to_string();
+            let mut thumb_path_changed = false;
             if photo.thumb_path != expected_thumb_str {
                 photo.thumb_path = expected_thumb_str;
                 changed = true;
-                force_thumb_regen = true;
+                thumb_path_changed = true;
             }
 
             let (is_valid, issues) = crate::processing::audit::compute_validation_status(&photo);
@@ -690,7 +625,22 @@ pub fn refresh_folder<R: tauri::Runtime>(
                 || photo.crop_angle.is_some()
                 || photo.exposure != 0.0
                 || photo.portrait_blur.is_some_and(|b| b > 0.0);
-            if !thumb_path.exists() || has_adjustments {
+
+            // If the media file was moved or renamed and has no visual adjustments, relocate its
+            // existing valid thumbnail to the new hash path instead of regenerating from scratch.
+            if thumb_path_changed
+                && !has_adjustments
+                && !thumb_path.metadata().map(|m| m.len() > 0).unwrap_or(false)
+                && old_thumb_path.metadata().map(|m| m.len() > 0).unwrap_or(false)
+            {
+                if let Some(parent) = thumb_path.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                let _ = fs::rename(&old_thumb_path, thumb_path);
+            }
+
+            let thumb_missing = !thumb_path.metadata().map(|m| m.len() > 0).unwrap_or(false);
+            if thumb_missing || has_adjustments {
                 force_thumb_regen = true;
             }
             
@@ -706,7 +656,11 @@ pub fn refresh_folder<R: tauri::Runtime>(
                 // Regenerate thumbnail
                 if is_markdown(&ext) {
                     let _ = generate_thumbnail_image(&photo, thumb_path);
-                } else if !is_video(&ext) {
+                } else if is_video(&ext) {
+                    if let Err(e) = generate_thumbnail_image(&photo, thumb_path) {
+                        log_to_import_log(db_path, &format!("Failed to regenerate video thumbnail for {}: {}", photo.path, e));
+                    }
+                } else {
                     if let Err(e) = processor.generate_thumbnail(&photo, thumb_path) {
                         println!("Rust: Failed to regenerate thumbnail for {}: {}", photo.path, e);
                     }

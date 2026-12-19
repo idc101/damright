@@ -41,6 +41,166 @@ pub fn get_thumbnail_path(photo_path: &Path, cache_dir: &Path) -> std::path::Pat
     cache_dir.join("thumbnails").join(prefix).join(format!("{}.{}", path_hash, thumb_ext))
 }
 
+struct TempDirGuard(std::path::PathBuf);
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn find_ffmpeg_binary() -> std::path::PathBuf {
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(home) = dirs::home_dir() {
+        candidates.push(home.join(".local/bin/ffmpeg"));
+    }
+    candidates.push(std::path::PathBuf::from("/opt/homebrew/bin/ffmpeg"));
+    candidates.push(std::path::PathBuf::from("/usr/local/bin/ffmpeg"));
+    candidates.push(std::path::PathBuf::from("/usr/bin/ffmpeg"));
+
+    candidates
+        .into_iter()
+        .find(|p| p.exists())
+        .unwrap_or_else(|| std::path::PathBuf::from("ffmpeg"))
+}
+
+pub fn generate_video_thumbnail(video_path: &Path, output_path: &Path, max_size: u32) -> anyhow::Result<()> {
+    use std::process::Command;
+
+    let output_parent = output_path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("Invalid video thumbnail output parent"))?;
+    fs::create_dir_all(output_parent)?;
+
+    let mut errors: Vec<String> = Vec::new();
+
+    #[cfg(target_os = "macos")]
+    {
+        let tmp_dir = output_parent.join(format!(".ql_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp_dir)?;
+        let _guard = TempDirGuard(tmp_dir.clone());
+
+        let mut cmd = Command::new("qlmanage");
+        cmd.arg("-t")
+            .arg("-s")
+            .arg(max_size.to_string())
+            .arg("-o")
+            .arg(&tmp_dir)
+            .arg(video_path);
+
+        let status = crate::processing::run_command_with_timeout(
+            &mut cmd,
+            std::time::Duration::from_secs(10),
+        );
+
+        match &status {
+            Ok(output) if output.status.success() => {
+                let expected_name = video_path
+                    .file_name()
+                    .map(|n| format!("{}.png", n.to_string_lossy()));
+                let mut generated_path = expected_name
+                    .map(|n| tmp_dir.join(n))
+                    .filter(|p| p.metadata().map(|m| m.len() > 0).unwrap_or(false));
+
+                if generated_path.is_none() {
+                    if let Ok(entries) = fs::read_dir(&tmp_dir) {
+                        for entry in entries.flatten() {
+                            let p = entry.path();
+                            if p.is_file() && p.metadata().map(|m| m.len() > 0).unwrap_or(false) {
+                                generated_path = Some(p);
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if let Some(src) = generated_path {
+                    fs::rename(src, output_path)?;
+                    return Ok(());
+                } else {
+                    errors.push(format!(
+                        "qlmanage exited 0 without producing thumbnail for {}. stdout: '{}', stderr: '{}'",
+                        video_path.display(),
+                        String::from_utf8_lossy(&output.stdout),
+                        String::from_utf8_lossy(&output.stderr)
+                    ));
+                }
+            }
+            Ok(output) => {
+                errors.push(format!(
+                    "qlmanage failed with exit status {} for {}. stdout: '{}', stderr: '{}'",
+                    output.status,
+                    video_path.display(),
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                ));
+            }
+            Err(e) => {
+                errors.push(format!(
+                    "qlmanage timed out/failed for {}: {}",
+                    video_path.display(),
+                    e
+                ));
+            }
+        }
+    }
+
+    // Primary on non-macOS, and automatic fallback on macOS when qlmanage fails or produces no output
+    let ffmpeg_bin = find_ffmpeg_binary();
+    let scale_filter = format!("scale={0}:{0}:force_original_aspect_ratio=decrease", max_size);
+    let mut cmd = Command::new(&ffmpeg_bin);
+    cmd.arg("-ss")
+        .arg("00:00:00")
+        .arg("-i")
+        .arg(video_path)
+        .arg("-vframes")
+        .arg("1")
+        .arg("-vf")
+        .arg(&scale_filter)
+        .arg("-y")
+        .arg(output_path);
+
+    let status = crate::processing::run_command_with_timeout(
+        &mut cmd,
+        std::time::Duration::from_secs(10),
+    );
+
+    match &status {
+        Ok(output)
+            if output.status.success()
+                && output_path.metadata().map(|m| m.len() > 0).unwrap_or(false) =>
+        {
+            return Ok(());
+        }
+        Ok(output) => {
+            let _ = fs::remove_file(output_path);
+            errors.push(format!(
+                "ffmpeg ({}) failed with exit status {} for {}. stdout: '{}', stderr: '{}'",
+                ffmpeg_bin.display(),
+                output.status,
+                video_path.display(),
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+        Err(e) => {
+            let _ = fs::remove_file(output_path);
+            errors.push(format!(
+                "ffmpeg ({}) timed out/failed for {}: {}",
+                ffmpeg_bin.display(),
+                video_path.display(),
+                e
+            ));
+        }
+    }
+
+    anyhow::bail!(
+        "Failed to generate video thumbnail for {}: {}",
+        video_path.display(),
+        errors.join(" | ")
+    )
+}
+
 pub fn generate_thumbnail_image(photo: &Photo, output_path: &Path) -> anyhow::Result<()> {
     if let Some(parent) = output_path.parent() {
         fs::create_dir_all(parent)?;
@@ -56,55 +216,7 @@ pub fn generate_thumbnail_image(photo: &Photo, output_path: &Path) -> anyhow::Re
     }
 
     if is_video(&ext) {
-        #[cfg(target_os = "macos")]
-        {
-            use std::process::Command;
-            let thumb_parent = output_path.parent().ok_or_else(|| anyhow::anyhow!("Invalid thumb output parent"))?;
-            let mut cmd = Command::new("qlmanage");
-            cmd.arg("-t")
-                .arg("-s")
-                .arg("400")
-                .arg("-o")
-                .arg(thumb_parent)
-                .arg(path);
-            let status = crate::processing::run_command_with_timeout(
-                &mut cmd,
-                std::time::Duration::from_secs(10),
-            );
-            if status.as_ref().map(|o| o.status.success()).unwrap_or(false) {
-                let generated_name = format!("{}.png", path.file_name().unwrap().to_string_lossy());
-                let generated_path = thumb_parent.join(generated_name);
-                if generated_path.exists() {
-                    let _ = fs::rename(generated_path, output_path);
-                    return Ok(());
-                }
-            }
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            use std::process::Command;
-            let ffmpeg_bin = dirs::home_dir()
-                .map(|h| h.join(".local/bin/ffmpeg"))
-                .filter(|p| p.exists())
-                .unwrap_or_else(|| std::path::PathBuf::from("ffmpeg"));
-            let mut cmd = Command::new(ffmpeg_bin);
-            cmd.arg("-ss")
-                .arg("00:00:00")
-                .arg("-i")
-                .arg(path)
-                .arg("-vframes")
-                .arg("1")
-                .arg("-y")
-                .arg(output_path);
-            let status = crate::processing::run_command_with_timeout(
-                &mut cmd,
-                std::time::Duration::from_secs(10),
-            );
-            if status.as_ref().map(|o| o.status.success()).unwrap_or(false) && output_path.exists() {
-                return Ok(());
-            }
-        }
-        anyhow::bail!("Failed to generate video thumbnail for {}", path.display());
+        return generate_video_thumbnail(path, output_path, 400);
     }
 
     let processor = get_processor();
@@ -141,66 +253,11 @@ pub fn get_preview_image(
     }
 
     if is_video(&ext) {
-        #[cfg(target_os = "macos")]
-        {
-            use std::process::Command;
-            let mut cmd = Command::new("qlmanage");
-            cmd.arg("-t")
-                .arg("-s")
-                .arg("2048")
-                .arg("-o")
-                .arg(previews_dir)
-                .arg(path);
-            let status = crate::processing::run_command_with_timeout(
-                &mut cmd,
-                std::time::Duration::from_secs(10),
-            );
-            if let Err(e) = &status {
-                eprintln!("Warning: qlmanage preview command timed out/failed for {}: {}", path.display(), e);
-            } else if let Ok(output) = &status {
-                if !output.status.success() {
-                    eprintln!(
-                        "Warning: qlmanage preview command failed with status {} for {}. stdout: '{}', stderr: '{}'",
-                        output.status,
-                        path.display(),
-                        String::from_utf8_lossy(&output.stdout),
-                        String::from_utf8_lossy(&output.stderr)
-                    );
-                }
-            }
-            
-            let generated_name = format!("{}.png", path.file_name().unwrap().to_string_lossy());
-            let generated_path = previews_dir.join(generated_name);
-            if generated_path.exists() {
-                let _ = fs::rename(generated_path, &preview_path);
-                return Ok(preview_path.to_string_lossy().to_string());
-            }
+        if let Err(e) = generate_video_thumbnail(path, &preview_path, 2048) {
+            eprintln!("Warning: video preview generation failed for {}: {}", path.display(), e);
+            return Ok(photo.thumb_path.clone());
         }
-        #[cfg(not(target_os = "macos"))]
-        {
-            use std::process::Command;
-            let ffmpeg_bin = dirs::home_dir()
-                .map(|h| h.join(".local/bin/ffmpeg"))
-                .filter(|p| p.exists())
-                .unwrap_or_else(|| std::path::PathBuf::from("ffmpeg"));
-            let mut cmd = Command::new(ffmpeg_bin);
-            cmd.arg("-ss")
-                .arg("00:00:00")
-                .arg("-i")
-                .arg(path)
-                .arg("-vframes")
-                .arg("1")
-                .arg("-y")
-                .arg(&preview_path);
-            let status = crate::processing::run_command_with_timeout(
-                &mut cmd,
-                std::time::Duration::from_secs(10),
-            );
-            if status.as_ref().map(|o| o.status.success()).unwrap_or(false) && preview_path.exists() {
-                return Ok(preview_path.to_string_lossy().to_string());
-            }
-        }
-        return Ok(photo.thumb_path.clone());
+        return Ok(preview_path.to_string_lossy().to_string());
     }
 
     let processor = get_processor();
