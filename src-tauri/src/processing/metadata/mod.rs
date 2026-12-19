@@ -225,9 +225,14 @@ pub fn get_extended_metadata_with_xmp(path: &Path, xmp_doc: Option<&XmpDocument>
         meta.height = Some(h);
     }
 
-    // 3. Capture Time
+    // 3. Capture Time (falls back to file creation time if no metadata/filename date exists)
     if let Some(dt) = get_capture_time_with_xmp(path, xmp_doc) {
         meta.capture_time = Some(dt.format("%Y-%m-%d %H:%M:%S").to_string());
+    } else if let Ok(m) = fs::metadata(path) {
+        if let Ok(file_time) = m.created().or_else(|_| m.modified()) {
+            let dt: chrono::DateTime<chrono::Local> = file_time.into();
+            meta.capture_time = Some(dt.naive_local().format("%Y-%m-%d %H:%M:%S").to_string());
+        }
     }
 
     let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();

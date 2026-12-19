@@ -1431,6 +1431,23 @@ fn test_get_capture_time_fallback_filename() {
 }
 
 #[test]
+fn test_get_extended_metadata_fallback_file_created() {
+    let dir = tempdir().unwrap();
+    let photo_path = dir.path().join("undated_photo.jpg");
+    fs::write(&photo_path, b"not a real jpeg so no exif").unwrap();
+
+    let meta = fs::metadata(&photo_path).unwrap();
+    let expected_sys = meta.created().or_else(|_| meta.modified()).unwrap();
+    let expected_dt: chrono::DateTime<chrono::Local> = expected_sys.into();
+
+    let extended = get_extended_metadata(&photo_path);
+    assert_eq!(
+        extended.capture_time,
+        Some(expected_dt.naive_local().format("%Y-%m-%d %H:%M:%S").to_string())
+    );
+}
+
+#[test]
 fn test_fix_validation_issues_integration() {
     let dir = tempdir().unwrap();
     let db_dir = dir.path();

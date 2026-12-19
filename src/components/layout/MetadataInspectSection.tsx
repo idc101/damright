@@ -322,14 +322,12 @@ export function MetadataInspectSection({
         <p>
           <strong>Dimensions:</strong> {photo.width && photo.height ? `${photo.width} × ${photo.height}` : "Unknown"}
         </p>
-        {photo.capture_time && (
-          <p className="label-with-action">
-            <strong>Date:</strong> {photo.capture_time}
-            <button className="text-button-small" onClick={onEditDate} title="Edit Date">
-              <Edit2 size={12} /> Edit
-            </button>
-          </p>
-        )}
+        <p className="label-with-action">
+          <strong>Date:</strong> {photo.capture_time || "Unknown"}
+          <button className="text-button-small" onClick={onEditDate} title="Edit Date">
+            <Edit2 size={12} /> Edit
+          </button>
+        </p>
         <p>
           <strong>Size:</strong> {formatFileSize(photo.file_size)}
         </p>

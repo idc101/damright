@@ -214,6 +214,37 @@ test("displays the capture date if available", async () => {
   expect(screen.getByText("2026-05-09 12:34:56")).toBeInTheDocument();
 });
 
+test("displays Date row with Unknown and Edit button when photo has no capture_time", async () => {
+  const photoWithoutDate = {
+    ...mockPhotos[0],
+    capture_time: null,
+  };
+  (invoke as ReturnType<typeof vi.fn>).mockImplementation((cmd: string) => {
+    if (cmd === "get_all_photos") return Promise.resolve([photoWithoutDate]);
+    if (cmd === "get_all_tags") return Promise.resolve([]);
+    if (cmd === "get_all_people") return Promise.resolve([]);
+    if (cmd === "get_all_sources") return Promise.resolve([{ id: "src1", path: "/path", name: "Mock Source" }]);
+    if (cmd === "get_dir_tree") return Promise.resolve({ name: "path", path: "/path", children: [], photo_count: 1 });
+    return Promise.resolve();
+  });
+
+  await act(async () => {
+    render(<App />);
+  });
+
+  fireEvent.click(screen.getByAltText("thumbnail"));
+
+  const dateRow = screen.getByText(/Date:/i).closest("p");
+  expect(dateRow).toBeInTheDocument();
+  expect(dateRow).toHaveTextContent(/Date:\s*Unknown/i);
+
+  const editDateBtn = screen.getByTitle("Edit Date");
+  expect(editDateBtn).toBeInTheDocument();
+
+  fireEvent.click(editDateBtn);
+  expect(screen.getByText("Edit Capture Date")).toBeInTheDocument();
+});
+
 test("displays relative path and copy menu", async () => {
   // Mock clipboard API
   Object.defineProperty(navigator, 'clipboard', {
