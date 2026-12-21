@@ -41,29 +41,22 @@ describe('MovePhotosModal', () => {
   };
 
   describe('getSuggestedFolderName', () => {
-    it('suggests MM-DD Event inside a year folder', () => {
-      expect(getSuggestedFolderName('/Pictures/2026', mockPhoto)).toBe('08-16 Summer Holiday');
+    it('suggests YYYY-MM MMMM from capture_time', () => {
+      expect(getSuggestedFolderName('/Pictures/2026', mockPhoto)).toBe('2026-08 August');
+      expect(getSuggestedFolderName('/Pictures/Archive', mockPhoto)).toBe('2026-08 August');
     });
 
-    it('suggests MM-DD inside a year folder when photo has no event', () => {
-      const photoNoEvent = { ...mockPhoto, event: undefined };
-      expect(getSuggestedFolderName('/Pictures/2026', photoNoEvent)).toBe('08-16');
+    it('formats October as YYYY-10 October', () => {
+      const octPhoto = { ...mockPhoto, capture_time: '2026-10-05 09:15:00', event: undefined };
+      expect(getSuggestedFolderName('/Pictures/2026', octPhoto)).toBe('2026-10 October');
     });
 
-    it('suggests YYYY-MM-DD Event inside a non-year folder', () => {
-      expect(getSuggestedFolderName('/Pictures/Archive', mockPhoto)).toBe('2026-08-16 Summer Holiday');
+    it('handles EXIF colon-separated capture_time', () => {
+      const exifPhoto = { ...mockPhoto, capture_time: '2026:01:22 18:00:00' };
+      expect(getSuggestedFolderName('/Pictures/Archive', exifPhoto)).toBe('2026-01 January');
     });
 
-    it('suggests YYYY-MM-DD inside a non-year folder when photo has no event', () => {
-      const photoNoEvent = { ...mockPhoto, event: undefined };
-      expect(getSuggestedFolderName('/Pictures/Archive', photoNoEvent)).toBe('2026-08-16');
-    });
-
-    it('suggests Event when parent is already a date folder and event exists', () => {
-      expect(getSuggestedFolderName('/Pictures/2026/08-16', mockPhoto)).toBe('Summer Holiday');
-    });
-
-    it('handles photo with only event and no capture time', () => {
+    it('falls back to event when photo has only event and no capture time', () => {
       const photoEventOnly = { ...mockPhoto, capture_time: null, event: 'Birthday Party' };
       expect(getSuggestedFolderName('/Pictures/2026', photoEventOnly)).toBe('Birthday Party');
     });
@@ -200,9 +193,9 @@ describe('MovePhotosModal', () => {
     // Click Create New Folder
     fireEvent.click(screen.getByText(/Create New Folder in Selected/i));
 
-    // Input should be pre-filled with suggested name "08-16 Summer Holiday"
+    // Input should be pre-filled with suggested name "2026-08 August"
     const input = screen.getByPlaceholderText('Folder name...') as HTMLInputElement;
-    expect(input.value).toBe('08-16 Summer Holiday');
+    expect(input.value).toBe('2026-08 August');
 
     // Click OK button
     const okBtn = screen.getByRole('button', { name: 'OK' });
@@ -210,13 +203,13 @@ describe('MovePhotosModal', () => {
 
     // Input is closed, target is updated to new path
     expect(screen.queryByPlaceholderText('Folder name...')).not.toBeInTheDocument();
-    expect(screen.getByTestId('destination-preview')).toHaveTextContent('/Pictures/2026/08-16 Summer Holiday');
+    expect(screen.getByTestId('destination-preview')).toHaveTextContent('/Pictures/2026/2026-08 August');
 
     // Click Move button
     const moveButton = screen.getByRole('button', { name: /^Move$/i });
     fireEvent.click(moveButton);
 
-    expect(handleMove).toHaveBeenCalledWith('/Pictures/2026/08-16 Summer Holiday', true);
+    expect(handleMove).toHaveBeenCalledWith('/Pictures/2026/2026-08 August', true);
   });
 
   it('creates new folder using Enter key in input', () => {

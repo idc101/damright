@@ -19,45 +19,49 @@ interface MovePhotosModalProps {
   initialPhoto?: Photo | null;
 }
 
-export function getSuggestedFolderName(parentPath: string | null, photo?: Photo | null): string {
+const MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+export function getSuggestedFolderName(_parentPath: string | null, photo?: Photo | null): string {
   if (!photo) return 'New Folder';
 
   let year: string | null = null;
   let month: string | null = null;
-  let day: string | null = null;
 
   if (photo.capture_time) {
-    const match = photo.capture_time.match(/(\d{4})[-:/.](\d{2})[-:/.](\d{2})/);
+    const match = photo.capture_time.match(/(\d{4})[-:/.](\d{2})(?:[-:/.](\d{2}))?/);
     if (match) {
       year = match[1];
       month = match[2];
-      day = match[3];
     } else {
       const d = new Date(photo.capture_time.replace(' ', 'T'));
       if (!isNaN(d.getTime())) {
         year = d.getFullYear().toString();
         month = (d.getMonth() + 1).toString().padStart(2, '0');
-        day = d.getDate().toString().padStart(2, '0');
       }
     }
   }
 
-  const eventName = photo.event?.trim() || '';
-  const parentFolderName = parentPath
-    ? parentPath.replace(/[/\\]+$/, '').split(/[/\\]/).filter(Boolean).pop() || ''
-    : '';
-
-  const isParentYear = /^\d{4}$/.test(parentFolderName);
-  const isParentDate = /^\d{2}-\d{2}$/.test(parentFolderName) || /^\d{4}-\d{2}-\d{2}$/.test(parentFolderName);
-
-  if (year && month && day) {
-    if (isParentDate && eventName) {
-      return eventName;
+  if (year && month) {
+    const monthIndex = parseInt(month, 10) - 1;
+    if (monthIndex >= 0 && monthIndex < MONTH_NAMES.length) {
+      return `${year}-${month} ${MONTH_NAMES[monthIndex]}`;
     }
-    const datePrefix = isParentYear ? `${month}-${day}` : `${year}-${month}-${day}`;
-    return eventName ? `${datePrefix} ${eventName}` : datePrefix;
   }
 
+  const eventName = photo.event?.trim() || '';
   if (eventName) {
     return eventName;
   }
