@@ -233,4 +233,39 @@ fn test_luma_preview() {
     assert!(output_path.exists());
 }
 
+#[test]
+fn test_heic_missing_file_returns_io_error_without_fallback() {
+    let dir = tempdir().unwrap();
+    let missing_path = dir.path().join("does_not_exist.HEIC");
+
+    let processor = RustImageProcessor;
+    let err = processor.load_image(&missing_path).unwrap_err().to_string();
+    assert!(
+        err.contains("Failed to read HEIC file"),
+        "Expected clean file read error, got: {}",
+        err
+    );
+    assert!(
+        !err.contains("ffmpeg") && !err.contains("sips"),
+        "Should not invoke external fallback decoders when file read fails, got: {}",
+        err
+    );
+}
+
+#[test]
+fn test_heic_corrupt_file_reports_heic_decode_error() {
+    let dir = tempdir().unwrap();
+    let corrupt_path = dir.path().join("corrupt.heic");
+    std::fs::write(&corrupt_path, b"not a valid heic file").unwrap();
+
+    let processor = RustImageProcessor;
+    let err = processor.load_image(&corrupt_path).unwrap_err().to_string();
+    assert!(
+        err.contains("Failed to decode HEIC image") && err.contains("heic crate"),
+        "Expected unified HEIC decode error, got: {}",
+        err
+    );
+}
+
+
 

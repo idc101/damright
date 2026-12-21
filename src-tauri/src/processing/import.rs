@@ -289,7 +289,7 @@ pub fn import_folder<R: tauri::Runtime>(
                 }
             } else {
                 if let Err(e) = processor.generate_thumbnail(&photo, &thumb_path) {
-                    println!("Rust: Thumbnail generation failed for {}: {}", path.display(), e);
+                    log_to_import_log(db_path, &format!("Thumbnail generation failed for {}: {}", path.display(), e));
                 } else {
                     thumb_generated = true;
                 }
@@ -662,7 +662,7 @@ pub fn refresh_folder<R: tauri::Runtime>(
                     }
                 } else {
                     if let Err(e) = processor.generate_thumbnail(&photo, thumb_path) {
-                        println!("Rust: Failed to regenerate thumbnail for {}: {}", photo.path, e);
+                        log_to_import_log(db_path, &format!("Failed to regenerate thumbnail for {}: {}", photo.path, e));
                     }
                 }
             }

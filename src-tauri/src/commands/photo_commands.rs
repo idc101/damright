@@ -1,4 +1,4 @@
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
 use std::path::Path;
 use crate::models::Photo;
 use crate::processing::{import_folder, update_exposure as update_exposure_logic, update_metadata as update_metadata_logic, update_crop as update_crop_logic};
@@ -445,7 +445,7 @@ pub struct PhotoData {
 }
 
 #[tauri::command]
-pub fn get_photo_data<R: tauri::Runtime>(app: tauri::AppHandle<R>, path: String) -> Result<PhotoData, String> {
+pub fn get_photo_data<R: tauri::Runtime>(_app: tauri::AppHandle<R>, path: String) -> Result<PhotoData, String> {
     println!("Rust: Requesting photo data for: {}", path);
     let ext = std::path::Path::new(&path)
         .extension()
@@ -454,35 +454,9 @@ pub fn get_photo_data<R: tauri::Runtime>(app: tauri::AppHandle<R>, path: String)
         .to_lowercase();
 
     if ext == "heic" || ext == "heif" {
-        #[cfg(target_os = "macos")]
-        {
-            println!("Rust: HEIC detected, converting to JPEG for webview compatibility via sips");
-            if let Ok(temp_dir) = app.path().app_cache_dir() {
-                let _ = std::fs::create_dir_all(&temp_dir);
-                let temp_path = temp_dir.join(format!("{}.jpg", uuid::Uuid::new_v4()));
-                
-                if let Ok(status) = std::process::Command::new("sips")
-                    .arg("-s")
-                    .arg("format")
-                    .arg("jpeg")
-                    .arg(&path)
-                    .arg("--out")
-                    .arg(&temp_path)
-                    .status()
-                {
-                    if status.success() {
-                        if let Ok(data) = std::fs::read(&temp_path) {
-                            let _ = std::fs::remove_file(temp_path);
-                            return Ok(PhotoData { data, mime_type: "image/jpeg".to_string() });
-                        }
-                    }
-                }
-            }
-        }
-
-        println!("Rust: Decoding HEIC via RustImageProcessor for webview compatibility");
         let processor = crate::processing::image::RustImageProcessor;
-        let img = processor.load_image(std::path::Path::new(&path))
+        let img = processor
+            .load_image(std::path::Path::new(&path))
             .map_err(|e| format!("HEIC decoding failed: {}", e))?;
         let mut jpeg_bytes = Vec::new();
         img.write_to(&mut std::io::Cursor::new(&mut jpeg_bytes), image::ImageFormat::Jpeg)

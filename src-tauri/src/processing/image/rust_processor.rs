@@ -5,14 +5,54 @@ use image_hasher::{HasherConfig, HashAlg};
 use heic::{DecoderConfig, PixelLayout};
 use crate::models::Photo;
 use crate::processing::image::traits::ImageProcessor;
-use crate::processing::image::apply_orientation;
+use crate::processing::image::{apply_orientation, find_ffmpeg_binary};
 
 pub struct RustImageProcessor;
+
+struct TempFileGuard(std::path::PathBuf);
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn is_transient_io_error(err: &std::io::Error) -> bool {
+    use std::io::ErrorKind;
+    if matches!(
+        err.kind(),
+        ErrorKind::TimedOut | ErrorKind::Interrupted | ErrorKind::WouldBlock
+    ) {
+        return true;
+    }
+    // macOS cloud-storage (OneDrive/iCloud) hydration errors: ETIMEDOUT (60), ECANCELED (89)
+    #[cfg(target_os = "macos")]
+    if matches!(err.raw_os_error(), Some(60) | Some(89)) {
+        return true;
+    }
+    false
+}
+
+fn read_file_with_retry(path: &Path) -> std::io::Result<Vec<u8>> {
+    const MAX_ATTEMPTS: usize = 3;
+    let mut last_err = None;
+    for attempt in 0..MAX_ATTEMPTS {
+        match std::fs::read(path) {
+            Ok(data) => return Ok(data),
+            Err(e) if is_transient_io_error(&e) && attempt + 1 < MAX_ATTEMPTS => {
+                last_err = Some(e);
+                std::thread::sleep(std::time::Duration::from_millis(250 * (attempt as u64 + 1)));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last_err.unwrap())
+}
 
 impl RustImageProcessor {
     fn is_auto_rotated(&self, path: &Path) -> bool {
         let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
-        // heic crate handles container transformations (irot/imir/clap) on HEIC/HEIF images
+        // Both the heic crate and macOS sips apply container transformations (irot/imir/clap)
         ext == "heic" || ext == "heif"
     }
 
@@ -30,21 +70,56 @@ impl RustImageProcessor {
         Ok(DynamicImage::ImageRgb8(buffer))
     }
 
-    pub fn load_image(&self, path: &Path) -> anyhow::Result<DynamicImage> {
-        let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
-        if ext == "heic" || ext == "heif" {
-            if let Ok(data) = std::fs::read(path) {
-                if let Ok(img) = self.decode_heic_from_bytes(&data) {
-                    return Ok(img);
+    fn decode_heic(&self, path: &Path) -> anyhow::Result<DynamicImage> {
+        // Read bytes first so I/O or cloud-storage hydration errors fail cleanly
+        // without needlessly spawning external fallback decoders.
+        let data = read_file_with_retry(path)
+            .map_err(|e| anyhow::anyhow!("Failed to read HEIC file {}: {}", path.display(), e))?;
+
+        let mut errors: Vec<String> = Vec::new();
+
+        // 1. Primary: pure-Rust heic crate (fast, cross-platform, no external binary)
+        match self.decode_heic_from_bytes(&data) {
+            Ok(img) => return Ok(img),
+            Err(e) => errors.push(format!("heic crate: {}", e)),
+        }
+
+        // 2. macOS native fallback: sips (handles Apple HEIC variants unsupported by heic crate)
+        #[cfg(target_os = "macos")]
+        {
+            let temp_file = std::env::temp_dir().join(format!("heic_sips_{}.jpg", uuid::Uuid::new_v4()));
+            let _guard = TempFileGuard(temp_file.clone());
+            let mut cmd = std::process::Command::new("sips");
+            cmd.arg("-s")
+                .arg("format")
+                .arg("jpeg")
+                .arg(path)
+                .arg("--out")
+                .arg(&temp_file);
+            match crate::processing::run_command_with_timeout(&mut cmd, std::time::Duration::from_secs(30)) {
+                Ok(output) if output.status.success() && temp_file.exists() => {
+                    match image::open(&temp_file) {
+                        Ok(img) => return Ok(img),
+                        Err(e) => errors.push(format!("sips output decode: {}", e)),
+                    }
                 }
+                Ok(output) => {
+                    errors.push(format!(
+                        "sips exited {}: {}",
+                        output.status,
+                        String::from_utf8_lossy(&output.stderr).trim()
+                    ));
+                }
+                Err(e) => errors.push(format!("sips: {}", e)),
             }
-            let temp_dir = std::env::temp_dir();
-            let temp_file = temp_dir.join(format!("heic_conv_{}.jpg", uuid::Uuid::new_v4()));
-            let ffmpeg_bin = dirs::home_dir()
-                .map(|h| h.join(".local/bin/ffmpeg"))
-                .filter(|p| p.exists())
-                .unwrap_or_else(|| std::path::PathBuf::from("ffmpeg"));
-            let mut cmd = std::process::Command::new(ffmpeg_bin);
+        }
+
+        // 3. Cross-platform fallback: ffmpeg (via shared binary discovery)
+        {
+            let temp_file = std::env::temp_dir().join(format!("heic_ffmpeg_{}.jpg", uuid::Uuid::new_v4()));
+            let _guard = TempFileGuard(temp_file.clone());
+            let ffmpeg_bin = find_ffmpeg_binary();
+            let mut cmd = std::process::Command::new(&ffmpeg_bin);
             cmd.arg("-i")
                 .arg(path)
                 .arg("-map")
@@ -53,15 +128,36 @@ impl RustImageProcessor {
                 .arg("1")
                 .arg("-y")
                 .arg(&temp_file);
-            if let Ok(output) = crate::processing::run_command_with_timeout(&mut cmd, std::time::Duration::from_secs(10)) {
-                if output.status.success() && temp_file.exists() {
-                    let decoded = image::open(&temp_file);
-                    let _ = std::fs::remove_file(temp_file);
-                    if let Ok(img) = decoded {
-                        return Ok(img);
+            match crate::processing::run_command_with_timeout(&mut cmd, std::time::Duration::from_secs(15)) {
+                Ok(output) if output.status.success() && temp_file.exists() => {
+                    match image::open(&temp_file) {
+                        Ok(img) => return Ok(img),
+                        Err(e) => errors.push(format!("ffmpeg output decode: {}", e)),
                     }
                 }
+                Ok(output) => {
+                    errors.push(format!(
+                        "ffmpeg ({}) exited {}: {}",
+                        ffmpeg_bin.display(),
+                        output.status,
+                        String::from_utf8_lossy(&output.stderr).trim()
+                    ));
+                }
+                Err(e) => errors.push(format!("ffmpeg ({}): {}", ffmpeg_bin.display(), e)),
             }
+        }
+
+        anyhow::bail!(
+            "Failed to decode HEIC image {}: {}",
+            path.display(),
+            errors.join(" | ")
+        )
+    }
+
+    pub fn load_image(&self, path: &Path) -> anyhow::Result<DynamicImage> {
+        let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
+        if ext == "heic" || ext == "heif" {
+            return self.decode_heic(path);
         }
 
         let img = image::ImageReader::open(path)?

@@ -3,6 +3,8 @@ import { Photo, TagWithCount, PersonWithCount, Source, DirEntry, ICloudDiffResul
 import { ApiService } from "./api";
 
 export class TauriApiService implements ApiService {
+  private refreshVersion = 0;
+
   async getAllPhotos(query?: string): Promise<Photo[]> {
     return await invoke("get_all_photos", { query });
   }
@@ -23,8 +25,14 @@ export class TauriApiService implements ApiService {
     return await invoke("get_dir_tree", { path });
   }
 
-  getAssetUrl(path: string, _isThumbnail?: boolean, _version?: string): string {
-    return convertFileSrc(path);
+  getAssetUrl(path: string, _isThumbnail?: boolean, version?: string): string {
+    const url = convertFileSrc(path);
+    const parts: string[] = [];
+    if (version) parts.push(version);
+    if (this.refreshVersion > 0) parts.push(`r${this.refreshVersion}`);
+    if (parts.length === 0) return url;
+    const sep = url.includes("?") ? "&" : "?";
+    return `${url}${sep}v=${encodeURIComponent(parts.join("_"))}`;
   }
 
   async getPreviewUrl(photo: Photo, uncropped?: boolean): Promise<string> {
@@ -104,7 +112,9 @@ export class TauriApiService implements ApiService {
   }
 
   async refreshFolder(path: string): Promise<Photo[]> {
-    return await invoke("refresh_folder", { folderPath: path });
+    const res = await invoke<Photo[]>("refresh_folder", { folderPath: path });
+    this.refreshVersion += 1;
+    return res;
   }
 
   async revealInFinder(path: string): Promise<void> {

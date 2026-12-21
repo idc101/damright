@@ -1,6 +1,5 @@
 pub mod traits;
 pub mod rust_processor;
-pub mod sips_processor;
 #[cfg(test)]
 mod tests;
 
@@ -11,7 +10,6 @@ use image::DynamicImage;
 use crate::models::Photo;
 pub use traits::ImageProcessor;
 pub use rust_processor::RustImageProcessor;
-pub use sips_processor::SipsImageProcessor;
 
 pub fn get_processor() -> Arc<dyn ImageProcessor> {
     // For now, default to RustImageProcessor as it's more complete (adjustments)
@@ -49,7 +47,7 @@ impl Drop for TempDirGuard {
     }
 }
 
-fn find_ffmpeg_binary() -> std::path::PathBuf {
+pub(crate) fn find_ffmpeg_binary() -> std::path::PathBuf {
     let mut candidates: Vec<std::path::PathBuf> = Vec::new();
     if let Some(home) = dirs::home_dir() {
         candidates.push(home.join(".local/bin/ffmpeg"));
